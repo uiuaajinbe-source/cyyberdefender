@@ -3,5 +3,5 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="CyberSecurityTrainer/CyberSecurityTrainer.vcxproj" Id="4a9fcdd0-7a91-4a7c-9802-12646bcf0f4d" />
+  <Project Path="CyberSecurityTrainer/CyberSecurityTrainer.vcxproj" Id="0467a7b3-45fe-4fb4-8232-c4630262bcf5" />
 </Solution>
