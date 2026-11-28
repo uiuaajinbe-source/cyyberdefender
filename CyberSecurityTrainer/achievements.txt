@@ -1,0 +1,7 @@
+first_blood 1
+sharpshooter 1
+combo_master 0
+survivor 0
+millionaire 0
+perfect_round 0
+threat_expert 0

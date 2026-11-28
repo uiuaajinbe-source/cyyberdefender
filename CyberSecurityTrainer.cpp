@@ -9,7 +9,7 @@
 
 using namespace std;
 
-enum GameState { MENU, PLAYING, INSTRUCTIONS, GAMEOVER, SHOP, LEADERBOARD };
+enum GameState { MENU, PLAYING, INSTRUCTIONS, GAMEOVER, SHOP, LEADERBOARD, ACHIEVEMENTS };
 enum Theme { THEME_HOME, THEME_OFFICE, THEME_MOBILE };
 
 struct GameEvent {
@@ -29,10 +29,22 @@ struct Player {
     int trojanCorrect = 0, trojanWrong = 0;
     int urlCorrect = 0, urlWrong = 0;
     int legitCorrect = 0, legitWrong = 0;
+
+    // Для достижений
+    int fastestResponse = 999;
+    bool detectedPhishing = false, detectedScam = false, detectedTrojan = false, detectedUrl = false;
+    int consecutiveCorrect = 0, maxConsecutiveCorrect = 0;
 };
 
 struct HighScore { string name = "Player"; int score = 0; int level = 1; };
 struct Particle { float x = 0, y = 0, vx = 0, vy = 0, life = 0; Color color = WHITE; };
+
+struct Achievement {
+    string id = "";
+    string name = "";
+    string description = "";
+    bool unlocked = false;
+};
 
 class CyberDefender {
 private:
@@ -43,14 +55,17 @@ private:
     vector<GameEvent> eventPool;
     vector<HighScore> highScores;
     vector<Particle> particles;
+    vector<Achievement> achievements;
     GameEvent currentEvent;
 
     Font font;
-    Sound soundCorrect, soundWrong, soundNotify, soundClick;
+    Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
 
     bool eventActive = false, showFeedback = false;
     string feedbackText = "";
     Color feedbackColor = WHITE;
+    string newAchievementText = "";
+    float achievementTimer = 0;
 
     float eventTimeout = 15.0f, timeLeft = 15.0f, pauseTimer = 0, menuAnimation = 0;
     int selectedMenuItem = 0, selectedShopItem = 0;
@@ -64,6 +79,7 @@ private:
     Color feedbackBg = { 20,20,30,200 }, lightGray = { 200,200,200,255 };
     Color redBtn = { 255,100,100,255 }, greenBtn = { 100,255,150,255 }, yellowBtn = { 255,200,100,255 };
     Color menuBtnColor = { 60,60,100,255 }, menuBtnSelected = { 100,100,180,255 }, comboColor = { 255,215,0,255 };
+    Color achievementLocked = { 80,80,80,255 }, achievementUnlocked = { 255,215,0,255 };
 
 public:
     CyberDefender() {
@@ -86,7 +102,10 @@ public:
         soundWrong = LoadSound("wrong.wav");
         soundNotify = LoadSound("notify.wav");
         soundClick = LoadSound("click.wav");
+        soundAchievement = LoadSound("achievement.wav");
 
+        initAchievements();
+        loadAchievements();
         initEvents();
         loadHighScores();
     }
@@ -95,6 +114,8 @@ public:
         if (font.texture.id != 0 && font.texture.id != GetFontDefault().texture.id) UnloadFont(font);
         UnloadSound(soundCorrect); UnloadSound(soundWrong);
         UnloadSound(soundNotify);  UnloadSound(soundClick);
+        UnloadSound(soundAchievement);
+        saveAchievements();
         CloseWindow();
     }
 
@@ -133,29 +154,99 @@ public:
     void spawnParticles(int x, int y, Color c, int n = 20) {
         for (int i = 0; i < n; i++) {
             Particle p;
-            p.x = (float)x;
-            p.y = (float)y;
+            p.x = (float)x; p.y = (float)y;
             p.vx = (float)(rand() % 200 - 100) / 10.0f;
             p.vy = (float)(rand() % 200 - 100) / 10.0f;
-            p.life = 1.0f;
-            p.color = c;
+            p.life = 1.0f; p.color = c;
             particles.push_back(p);
         }
     }
     void updateParticles() {
         for (int i = (int)particles.size() - 1; i >= 0; i--) {
-            particles[i].x += particles[i].vx;
-            particles[i].y += particles[i].vy;
-            particles[i].life -= 0.02f;
-            particles[i].vy += 0.1f;
+            particles[i].x += particles[i].vx; particles[i].y += particles[i].vy;
+            particles[i].life -= 0.02f; particles[i].vy += 0.1f;
             if (particles[i].life <= 0) particles.erase(particles.begin() + i);
         }
     }
     void renderParticles() {
         for (auto& p : particles) {
-            Color c = p.color;
-            c.a = (unsigned char)(p.life * 255.0f);
+            Color c = p.color; c.a = (unsigned char)(p.life * 255.0f);
             DrawRectangle((int)p.x, (int)p.y, 4, 4, c);
+        }
+    }
+
+    void initAchievements() {
+        achievements.clear();
+
+        Achievement a;
+        a.id = "first_blood"; a.name = "First Blood"; a.description = "Make your first correct decision"; a.unlocked = false;
+        achievements.push_back(a);
+
+        a.id = "sharpshooter"; a.name = "Sharpshooter"; a.description = "Answer correctly in under 3 seconds"; a.unlocked = false;
+        achievements.push_back(a);
+
+        a.id = "combo_master"; a.name = "Combo Master"; a.description = "Reach a combo of x5"; a.unlocked = false;
+        achievements.push_back(a);
+
+        a.id = "survivor"; a.name = "Survivor"; a.description = "Reach level 5"; a.unlocked = false;
+        achievements.push_back(a);
+
+        a.id = "millionaire"; a.name = "Millionaire"; a.description = "Accumulate 5000 rubles balance"; a.unlocked = false;
+        achievements.push_back(a);
+
+        a.id = "perfect_round"; a.name = "Perfect Round"; a.description = "Get 10 correct answers in a row"; a.unlocked = false;
+        achievements.push_back(a);
+
+        a.id = "threat_expert"; a.name = "Threat Expert"; a.description = "Detect all 4 threat types at least once"; a.unlocked = false;
+        achievements.push_back(a);
+    }
+
+    void loadAchievements() {
+        ifstream f("achievements.txt");
+        if (f.is_open()) {
+            string id;
+            bool unlocked;
+            while (f >> id >> unlocked) {
+                for (auto& a : achievements) {
+                    if (a.id == id) a.unlocked = unlocked;
+                }
+            }
+            f.close();
+        }
+    }
+
+    void saveAchievements() {
+        ofstream f("achievements.txt");
+        if (f.is_open()) {
+            for (auto& a : achievements) {
+                f << a.id << " " << (a.unlocked ? 1 : 0) << "\n";
+            }
+            f.close();
+        }
+    }
+
+    void unlockAchievement(const string& id) {
+        for (auto& a : achievements) {
+            if (a.id == id && !a.unlocked) {
+                a.unlocked = true;
+                newAchievementText = "ACHIEVEMENT UNLOCKED: " + a.name;
+                achievementTimer = 3.0f;
+                playSoundSafe(soundAchievement);
+                saveAchievements();
+                break;
+            }
+        }
+    }
+
+    void checkAchievements() {
+        if (player.eventsHandled == 1 && player.correctAnswers == 1) unlockAchievement("first_blood");
+        if (timeLeft > 12.0f && player.correctAnswers > 0) unlockAchievement("sharpshooter");
+        if (player.combo >= 5) unlockAchievement("combo_master");
+        if (player.level >= 5) unlockAchievement("survivor");
+        if (player.money >= 5000) unlockAchievement("millionaire");
+        if (player.maxConsecutiveCorrect >= 10) unlockAchievement("perfect_round");
+        if (player.detectedPhishing && player.detectedScam && player.detectedTrojan && player.detectedUrl) {
+            unlockAchievement("threat_expert");
         }
     }
 
@@ -228,15 +319,16 @@ public:
 
     void handleInput() {
         if (currentState == MENU) {
-            if (IsKeyPressed(KEY_UP)) { selectedMenuItem--; if (selectedMenuItem < 0) selectedMenuItem = 4; }
-            if (IsKeyPressed(KEY_DOWN)) { selectedMenuItem++; if (selectedMenuItem > 4) selectedMenuItem = 0; }
+            if (IsKeyPressed(KEY_UP)) { selectedMenuItem--; if (selectedMenuItem < 0) selectedMenuItem = 5; }
+            if (IsKeyPressed(KEY_DOWN)) { selectedMenuItem++; if (selectedMenuItem > 5) selectedMenuItem = 0; }
             if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
                 playSoundSafe(soundClick);
                 if (selectedMenuItem == 0) { player = Player(); currentState = PLAYING; spawnEvent(); }
                 else if (selectedMenuItem == 1) currentState = INSTRUCTIONS;
                 else if (selectedMenuItem == 2) currentState = LEADERBOARD;
-                else if (selectedMenuItem == 3) currentState = SHOP;
-                else if (selectedMenuItem == 4) CloseWindow();
+                else if (selectedMenuItem == 3) currentState = ACHIEVEMENTS;
+                else if (selectedMenuItem == 4) currentState = SHOP;
+                else if (selectedMenuItem == 5) CloseWindow();
             }
         }
         else if (currentState == PLAYING) {
@@ -246,7 +338,7 @@ public:
             else if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_O)) processDecision(false);
             else if (IsKeyPressed(KEY_THREE) || IsKeyPressed(KEY_H)) processDecision(true);
         }
-        else if (currentState == INSTRUCTIONS || currentState == LEADERBOARD) {
+        else if (currentState == INSTRUCTIONS || currentState == LEADERBOARD || currentState == ACHIEVEMENTS) {
             if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) currentState = MENU;
         }
         else if (currentState == GAMEOVER) {
@@ -280,16 +372,20 @@ public:
 
     void updateThreatStats(bool correct) {
         if (currentEvent.type == "phishing") {
-            if (correct) player.phishingCorrect++; else player.phishingWrong++;
+            if (correct) { player.phishingCorrect++; player.detectedPhishing = true; }
+            else player.phishingWrong++;
         }
         else if (currentEvent.type == "scam_call") {
-            if (correct) player.scamCorrect++; else player.scamWrong++;
+            if (correct) { player.scamCorrect++; player.detectedScam = true; }
+            else player.scamWrong++;
         }
         else if (currentEvent.type == "trojan") {
-            if (correct) player.trojanCorrect++; else player.trojanWrong++;
+            if (correct) { player.trojanCorrect++; player.detectedTrojan = true; }
+            else player.trojanWrong++;
         }
         else if (currentEvent.type == "url_check") {
-            if (correct) player.urlCorrect++; else player.urlWrong++;
+            if (correct) { player.urlCorrect++; player.detectedUrl = true; }
+            else player.urlWrong++;
         }
         else if (currentEvent.type == "legit") {
             if (correct) player.legitCorrect++; else player.legitWrong++;
@@ -306,7 +402,10 @@ public:
 
         if (correct) {
             playSoundSafe(soundCorrect);
-            player.combo++; if (player.combo > player.maxCombo) player.maxCombo = player.combo;
+            player.combo++;
+            player.consecutiveCorrect++;
+            if (player.combo > player.maxCombo) player.maxCombo = player.combo;
+            if (player.consecutiveCorrect > player.maxConsecutiveCorrect) player.maxConsecutiveCorrect = player.consecutiveCorrect;
             int bonus = player.combo * 10;
             player.score += 100 + bonus;
             player.money += currentEvent.moneyChange; if (player.money < 0) player.money = 0;
@@ -314,11 +413,16 @@ public:
             feedbackColor = safeColor;
             player.correctAnswers++; player.eventsHandled++;
             spawnParticles(600, 400, safeColor, 30);
+
+            // Проверка достижений
+            checkAchievements();
+
             if (player.eventsHandled % 5 == 0) { player.level++; currentState = SHOP; return; }
         }
         else {
             playSoundSafe(soundWrong);
             player.combo = 0;
+            player.consecutiveCorrect = 0;
             player.lives -= player.hasFirewall ? 0 : 1;
             player.money += currentEvent.moneyChange; if (player.money < 0) player.money = 0;
             feedbackText = "WRONG! " + getExplanation();
@@ -332,6 +436,9 @@ public:
     void update() {
         menuAnimation += GetFrameTime() * 2.0f;
         updateParticles();
+
+        if (achievementTimer > 0) achievementTimer -= GetFrameTime();
+
         if (currentState != PLAYING) return;
         float dt = GetFrameTime();
         if (showFeedback) {
@@ -344,7 +451,7 @@ public:
         if (timeLeft <= 0) {
             playSoundSafe(soundWrong);
             player.lives--; player.money -= 500; if (player.money < 0) player.money = 0;
-            player.combo = 0;
+            player.combo = 0; player.consecutiveCorrect = 0;
             feedbackText = "TIME'S UP! You hesitated too long.";
             feedbackColor = threatColor; showFeedback = true; pauseTimer = 0; player.wrongAnswers++;
             if (player.lives <= 0) { currentState = GAMEOVER; saveHighScore(); }
@@ -361,8 +468,16 @@ public:
         case GAMEOVER: renderGameOver(); break;
         case SHOP: renderShop(); break;
         case LEADERBOARD: renderLeaderboard(); break;
+        case ACHIEVEMENTS: renderAchievements(); break;
         }
         renderParticles();
+
+        // Уведомление о новом достижении
+        if (achievementTimer > 0 && newAchievementText != "") {
+            DrawRectangle(0, 0, screenWidth, 60, Color{ 0, 0, 0, 200 });
+            drawText(newAchievementText, screenWidth / 2 - 300, 15, 24, achievementUnlocked);
+        }
+
         EndDrawing();
     }
 
@@ -372,18 +487,18 @@ public:
             float y = (float)((i * 50) % screenHeight);
             DrawRectangle((int)x, (int)y, 2, 2, Color{ 100, 100, 255, (unsigned char)(20 + (i % 5) * 5) });
         }
-        drawText("CYBERDEFENDER", screenWidth / 2 - 280, 100, 60, blueColor);
-        drawText("Cybersecurity Trainer v3.0", screenWidth / 2 - 180, 170, 28, lightGray);
-        DrawRectangle(screenWidth / 2 - 300, 210, 600, 2, blueColor);
-        string items[] = { "START GAME", "HOW TO PLAY", "LEADERBOARD", "UPGRADE SHOP", "EXIT" };
-        int by = 260;
-        for (int i = 0; i < 5; i++) {
+        drawText("CYBERDEFENDER", screenWidth / 2 - 280, 80, 60, blueColor);
+        drawText("Cybersecurity Trainer v4.0", screenWidth / 2 - 180, 150, 28, lightGray);
+        DrawRectangle(screenWidth / 2 - 300, 190, 600, 2, blueColor);
+        string items[] = { "START GAME", "HOW TO PLAY", "LEADERBOARD", "ACHIEVEMENTS", "UPGRADE SHOP", "EXIT" };
+        int by = 230;
+        for (int i = 0; i < 6; i++) {
             Color bc = (i == selectedMenuItem) ? menuBtnSelected : menuBtnColor;
             Color tc = (i == selectedMenuItem) ? WHITE : lightGray;
-            DrawRectangle(screenWidth / 2 - 200, by + i * 70, 400, 55, bc);
-            DrawRectangleLines(screenWidth / 2 - 200, by + i * 70, 400, 55, blueColor);
+            DrawRectangle(screenWidth / 2 - 200, by + i * 65, 400, 50, bc);
+            DrawRectangleLines(screenWidth / 2 - 200, by + i * 65, 400, 50, blueColor);
             int w = (int)MeasureTextEx(font, items[i].c_str(), 22, 1.0f).x;
-            drawText(items[i], screenWidth / 2 - w / 2, by + i * 70 + 13, 22, tc);
+            drawText(items[i], screenWidth / 2 - w / 2, by + i * 65 + 11, 22, tc);
         }
         drawText("UP/DOWN to navigate, ENTER to select", screenWidth / 2 - 200, 650, 16, grayColor);
     }
@@ -469,6 +584,34 @@ public:
         drawText("Press ESC or ENTER to return", screenWidth / 2 - 160, 700, 18, grayColor);
     }
 
+    void renderAchievements() {
+        DrawRectangle(0, 0, screenWidth, screenHeight, bgHome);
+        drawText("ACHIEVEMENTS", screenWidth / 2 - 150, 40, 40, yellowColor);
+        DrawRectangle(screenWidth / 2 - 300, 90, 600, 2, yellowColor);
+
+        int unlocked = 0;
+        for (auto& a : achievements) if (a.unlocked) unlocked++;
+        drawText("Unlocked: " + to_string(unlocked) + " / " + to_string((int)achievements.size()), screenWidth / 2 - 100, 110, 20, safeColor);
+
+        int y = 150;
+        for (auto& a : achievements) {
+            Color boxColor = a.unlocked ? Color{ 60, 60, 100, 255 } : Color{ 40, 40, 40, 255 };
+            Color textColor = a.unlocked ? achievementUnlocked : achievementLocked;
+            Color descColor = a.unlocked ? lightGray : grayColor;
+
+            DrawRectangle(150, y, 900, 70, boxColor);
+            DrawRectangleLines(150, y, 900, 70, a.unlocked ? yellowColor : grayColor);
+
+            drawText(a.unlocked ? "[UNLOCKED] " : "[LOCKED] ", 170, y + 10, 20, textColor);
+            drawText(a.name, 320, y + 10, 22, a.unlocked ? WHITE : grayColor);
+            drawText(a.description, 320, y + 38, 16, descColor);
+
+            y += 80;
+        }
+
+        drawText("Press ESC or ENTER to return", screenWidth / 2 - 160, 720, 18, grayColor);
+    }
+
     void renderInstructions() {
         DrawRectangle(0, 0, screenWidth, screenHeight, bgHome);
         drawText("HOW TO PLAY", screenWidth / 2 - 150, 40, 40, blueColor);
@@ -481,11 +624,8 @@ public:
         drawText("RED FLAGS:", 100, y, 22, threatColor); y += lh;
         drawText("- Urgency and threats  - Requests for money/codes  - Strange addresses", 100, y, 18, threatColor); y += lh;
         drawText("- Links with typos (paypa1.com)  - Calls asking for SMS codes", 100, y, 18, threatColor); y += lh + 10;
-        drawText("TIPS:", 100, y, 22, safeColor); y += lh;
-        drawText("- 90% of phishing creates false urgency.", 100, y, 18, textColor); y += lh;
-        drawText("- Banks NEVER ask for SMS codes over the phone.", 100, y, 18, textColor); y += lh;
-        drawText("- Cracked software is the #1 source of Trojans.", 100, y, 18, textColor); y += lh;
-        drawText("- HTTPS does not guarantee a site is legitimate.", 100, y, 18, textColor);
+        drawText("ACHIEVEMENTS: Unlock 7 achievements by playing!", 100, y, 22, achievementUnlocked); y += lh;
+        drawText("- First Blood, Sharpshooter, Combo Master, and more!", 100, y, 18, textColor);
         DrawRectangle(screenWidth / 2 - 150, 720, 300, 50, menuBtnColor);
         DrawRectangleLines(screenWidth / 2 - 150, 720, 300, 50, blueColor);
         drawText("BACK TO MENU", screenWidth / 2 - 110, 732, 22, WHITE);
@@ -534,6 +674,11 @@ public:
         int accuracy = player.eventsHandled > 0 ? (player.correctAnswers * 100) / player.eventsHandled : 0;
         drawText("Overall Accuracy: " + to_string(accuracy) + "%", 250, y, 22, accuracy >= 70 ? safeColor : threatColor); y += lh;
         drawText("Max Combo: x" + to_string(player.maxCombo), 250, y, 22, comboColor); y += lh;
+
+        // Показать разблокированные достижения
+        int unlockedCount = 0;
+        for (auto& a : achievements) if (a.unlocked) unlockedCount++;
+        drawText("Achievements Unlocked: " + to_string(unlockedCount) + "/7", 250, y, 22, achievementUnlocked); y += lh;
 
         DrawRectangle(250, y + 10, 700, 2, blueColor);
         drawText("ACCURACY BY THREAT TYPE:", 250, y + 20, 20, yellowColor);
