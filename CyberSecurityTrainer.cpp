@@ -1,11 +1,9 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.4
+ *  CYBER DEFENDER v1.5
  *  C++17 + raylib 4.x / 5.x
- *  NEW: Tutorial mode for first-time players
- *       - 3 slides (email, call, link)
- *       - Red flags explained
- *       - Bonus: 5 hints instead of 3
- *       - Skippable with [S] key
+ *  NEW: 5 UI themes (Dark, Sunset, Ocean, Matrix, Halloween)
+ *       - Press [T] in menu to switch themes
+ *       - Theme saved to save.dat
  **********************************************************************/
 
 #include "raylib.h"
@@ -26,20 +24,58 @@ static const int   MAX_ROUNDS = 10;
 static const float BASE_TIME = 12.0f;
 static const int   START_MONEY = 1000;
 static const int   START_HINTS = 3;
-static const int   TUTORIAL_HINTS = 5;  // Бонус после туториала
+static const int   TUTORIAL_HINTS = 5;
 static const int   MAX_INTEGRITY = 100;
 static const int   EVENT_CHANCE = 35;
 
-static const Color C_BG = { 16,  18,  27, 255 };
-static const Color C_PANEL = { 28,  32,  46, 255 };
-static const Color C_PANEL2 = { 38,  44,  62, 255 };
-static const Color C_ACCENT = { 0, 220, 255, 255 };
-static const Color C_GOOD = { 60, 220, 130, 255 };
-static const Color C_BAD = { 240,  70,  90, 255 };
-static const Color C_WARN = { 255, 190,  60, 255 };
-static const Color C_TEXT = { 235, 240, 250, 255 };
-static const Color C_DIM = { 140, 150, 170, 255 };
-static const Color C_HP = { 255,  80,  80, 255 };
+// ====================================================================
+//  THEMES
+// ====================================================================
+enum Theme { THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALLOWEEN };
+
+struct ThemePalette {
+    std::string name;
+    Color bg;
+    Color panel;
+    Color panel2;
+    Color accent;
+    Color good;
+    Color bad;
+    Color warn;
+    Color text;
+    Color dim;
+    Color hp;
+};
+
+static const std::vector<ThemePalette> THEMES = {
+    { "DARK",      {  16,  18,  27, 255 }, {  28,  32,  46, 255 }, {  38,  44,  62, 255 },
+      {   0, 220, 255, 255 }, {  60, 220, 130, 255 }, { 240,  70,  90, 255 },
+      { 255, 190,  60, 255 }, { 235, 240, 250, 255 }, { 140, 150, 170, 255 },
+      { 255,  80,  80, 255 } },
+
+    { "SUNSET",    {  40,  20,  30, 255 }, {  60,  30,  40, 255 }, {  80,  40,  50, 255 },
+      { 255, 140,   0, 255 }, { 255, 200, 100, 255 }, { 255,  80,  80, 255 },
+      { 255, 220, 100, 255 }, { 255, 240, 230, 255 }, { 200, 180, 170, 255 },
+      { 255, 100, 100, 255 } },
+
+    { "OCEAN",     {  10,  30,  50, 255 }, {  20,  50,  70, 255 }, {  30,  70,  90, 255 },
+      { 100, 200, 255, 255 }, { 100, 255, 200, 255 }, { 255, 100, 100, 255 },
+      { 255, 200, 100, 255 }, { 230, 245, 255, 255 }, { 150, 180, 200, 255 },
+      { 255, 120, 120, 255 } },
+
+    { "MATRIX",    {   0,  10,   0, 255 }, {   0,  20,   0, 255 }, {   0,  30,   0, 255 },
+      {   0, 255,   0, 255 }, {   0, 255, 100, 255 }, { 255,   0,   0, 255 },
+      { 255, 255,   0, 255 }, { 200, 255, 200, 255 }, { 100, 180, 100, 255 },
+      { 255,   0,   0, 255 } },
+
+    { "HALLOWEEN", {  20,  10,  10, 255 }, {  40,  20,  20, 255 }, {  60,  30,  30, 255 },
+      { 255, 140,   0, 255 }, { 200, 255, 100, 255 }, { 255,   0,   0, 255 },
+      { 255, 200,   0, 255 }, { 255, 240, 220, 255 }, { 180, 160, 140, 255 },
+      { 255,  50,   0, 255 } }
+};
+
+// Глобальная палитра (меняется при смене темы)
+static ThemePalette currentPalette = THEMES[THEME_DARK];
 
 // ====================================================================
 //  DATA STRUCTURES
@@ -127,10 +163,10 @@ static bool DrawButton(Rectangle r, const std::string& label,
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
 
-    Color fill = enabled ? (hover ? C_PANEL2 : C_PANEL) : Color{ 24, 26, 34, 255 };
+    Color fill = enabled ? (hover ? currentPalette.panel2 : currentPalette.panel) : Color{ 24, 26, 34, 255 };
     Color line = enabled ? (hover ? accent : Color{ 70, 78, 98, 255 })
         : Color{ 45, 48, 58, 255 };
-    Color text = enabled ? (hover ? accent : C_TEXT) : Color{ 80, 85, 95, 255 };
+    Color text = enabled ? (hover ? accent : currentPalette.text) : Color{ 80, 85, 95, 255 };
 
     DrawRectangleRounded(r, 0.18f, 8, fill);
     DrawRectangleLinesEx(r, hover ? 3.0f : 2.0f, line);
@@ -142,7 +178,7 @@ static bool DrawButton(Rectangle r, const std::string& label,
 
     if (!keyTag.empty())
         DrawTextCentered(keyTag, (int)(r.x + r.width / 2),
-            (int)(r.y + r.height) - 20, 12, C_DIM);
+            (int)(r.y + r.height) - 20, 12, currentPalette.dim);
 
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
@@ -154,14 +190,15 @@ struct SaveData {
     int bestMoney = 0;
     std::string bestRank = "ROOKIE";
     bool expertUnlocked = false;
-    bool tutorialCompleted = false;  // НОВОЕ: флаг туториала
+    bool tutorialCompleted = false;
+    int currentTheme = THEME_DARK;  // НОВОЕ: индекс темы
 };
 
 static SaveData LoadSave() {
     SaveData data;
     std::ifstream f("save.dat");
     if (f.is_open()) {
-        f >> data.bestMoney >> data.bestRank >> data.expertUnlocked >> data.tutorialCompleted;
+        f >> data.bestMoney >> data.bestRank >> data.expertUnlocked >> data.tutorialCompleted >> data.currentTheme;
         f.close();
     }
     return data;
@@ -173,8 +210,18 @@ static void SaveGame(const SaveData& data) {
         f << data.bestMoney << "\n"
             << data.bestRank << "\n"
             << data.expertUnlocked << "\n"
-            << data.tutorialCompleted << "\n";
+            << data.tutorialCompleted << "\n"
+            << data.currentTheme << "\n";
         f.close();
+    }
+}
+
+// ====================================================================
+//  THEME SYSTEM
+// ====================================================================
+static void ApplyTheme(int themeIndex) {
+    if (themeIndex >= 0 && themeIndex < (int)THEMES.size()) {
+        currentPalette = THEMES[themeIndex];
     }
 }
 
@@ -235,6 +282,9 @@ public:
         rng.seed(std::random_device{}());
         saveData = LoadSave();
 
+        // Применяем сохранённую тему
+        ApplyTheme(saveData.currentTheme);
+
         InitAudioDevice();
         soundCorrect = LoadSound("correct.wav");
         soundWrong = LoadSound("wrong.wav");
@@ -288,7 +338,6 @@ public:
 
         if (state == ST_MENU) {
             if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
-                // Если туториал не пройден — показать его
                 if (!saveData.tutorialCompleted) {
                     state = ST_TUTORIAL;
                     tutorialSlide = 0;
@@ -301,19 +350,24 @@ public:
                 isExpertMode = true;
                 StartRun();
             }
+            // Переключение темы
+            if (IsKeyPressed(KEY_T)) {
+                saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size();
+                ApplyTheme(saveData.currentTheme);
+                SaveGame(saveData);
+                PlaySoundSafe(soundClick);
+            }
             return;
         }
 
-        // === TUTORIAL ===
         if (state == ST_TUTORIAL) {
             if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
                 tutorialSlide++;
                 PlaySoundSafe(soundClick);
                 if (tutorialSlide >= 3) {
-                    // Туториал завершён
                     saveData.tutorialCompleted = true;
                     SaveGame(saveData);
-                    player.hints = TUTORIAL_HINTS;  // Бонус: 5 подсказок
+                    player.hints = TUTORIAL_HINTS;
                     state = ST_MENU;
                 }
             }
@@ -322,7 +376,6 @@ public:
                 PlaySoundSafe(soundClick);
             }
             if (IsKeyPressed(KEY_S)) {
-                // Пропустить туториал
                 saveData.tutorialCompleted = true;
                 SaveGame(saveData);
                 state = ST_MENU;
@@ -355,7 +408,7 @@ public:
     }
 
     void Draw() {
-        ClearBackground(C_BG);
+        ClearBackground(currentPalette.bg);
 
         if (state == ST_MENU) { DrawMenu(); return; }
         if (state == ST_TUTORIAL) { DrawTutorial(); return; }
@@ -387,7 +440,7 @@ private:
     float         bannerTimer = 0.0f;
     float         glitchTimer = 0.0f;
     SaveData      saveData;
-    int           tutorialSlide = 0;  // Текущий слайд туториала (0-2)
+    int           tutorialSlide = 0;
 
     bool                    feedbackGood = false;
     std::string             feedbackTitle;
@@ -407,12 +460,8 @@ private:
     }
     bool Chance(int percent) { return RandInt(1, 100) <= percent; }
 
-    // ====================================================================
-    //  БАЗА УГРОЗ: 27 сценариев
-    // ====================================================================
     void LoadData() {
         challenges = {
-            // ==================== EMAIL (10 штук) ====================
             { CH_EMAIL, "support@steam-help.ru",
               "Your Steam account has been locked!\nConfirm your identity here: http://steam-login.xyz/verify",
               true, "The domain 'steam-login.xyz' is not owned by Steam.",
@@ -463,92 +512,90 @@ private:
               false, "Real linkedin.com domain, no data requested.",
               "Legit: standard LinkedIn notification." },
 
-              // ==================== CALL (7 штук) ====================
-              { CH_CALL, "Unknown number",
-                "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.",
-                true, "Nobody legitimate ever needs your SMS code.",
-                "Vishing: SMS code = account takeover." },
+            { CH_CALL, "Unknown number",
+              "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.",
+              true, "Nobody legitimate ever needs your SMS code.",
+              "Vishing: SMS code = account takeover." },
 
-              { CH_CALL, "+1 (555) 019-22",
-                "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.",
-                true, "IT support never asks for your password.",
-                "Vishing: password harvesting under a fake pretext." },
+            { CH_CALL, "+1 (555) 019-22",
+              "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.",
+              true, "IT support never asks for your password.",
+              "Vishing: password harvesting under a fake pretext." },
 
-              { CH_CALL, "Courier service",
-                "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.",
-                false, "No money, no codes, no personal data requested.",
-                "Legit: plain delivery notification." },
+            { CH_CALL, "Courier service",
+              "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.",
+              false, "No money, no codes, no personal data requested.",
+              "Legit: plain delivery notification." },
 
-              { CH_CALL, "Family number (spoofed?)",
-                "Mom, it's me! I'm in trouble.\nSend 50,000 to this number right now, I'll explain later.",
-                true, "Urgency + money + 'don't tell anyone' = scam.",
-                "Vishing: 'relative in trouble' scheme, possibly AI voice." },
+            { CH_CALL, "Family number (spoofed?)",
+              "Mom, it's me! I'm in trouble.\nSend 50,000 to this number right now, I'll explain later.",
+              true, "Urgency + money + 'don't tell anyone' = scam.",
+              "Vishing: 'relative in trouble' scheme, possibly AI voice." },
 
-              { CH_CALL, "+1-800-MICROSOFT",
-                "This is Microsoft Support. We detected a virus on your PC.\nPlease download AnyDesk so we can fix it remotely.",
-                true, "Microsoft never calls users proactively.",
-                "Tech support scam: remote access tool = full PC takeover." },
+            { CH_CALL, "+1-800-MICROSOFT",
+              "This is Microsoft Support. We detected a virus on your PC.\nPlease download AnyDesk so we can fix it remotely.",
+              true, "Microsoft never calls users proactively.",
+              "Tech support scam: remote access tool = full PC takeover." },
 
-              { CH_CALL, "IRS Tax Department",
-                "You owe $4,800 in unpaid taxes.\nPay immediately with a prepaid Visa card or we will freeze your accounts.",
-                true, "IRS never demands payment by prepaid card.",
-                "Government impersonation scam." },
+            { CH_CALL, "IRS Tax Department",
+              "You owe $4,800 in unpaid taxes.\nPay immediately with a prepaid Visa card or we will freeze your accounts.",
+              true, "IRS never demands payment by prepaid card.",
+              "Government impersonation scam." },
 
-              { CH_CALL, "Your doctor's office",
-                "Hello, this is Dr. Smith's clinic.\nYour prescription is ready. Please confirm your date of birth and insurance number.",
-                false, "Clinics do verify patient identity by phone.",
-                "Legit: routine medical call (verify by calling back)." },
+            { CH_CALL, "Your doctor's office",
+              "Hello, this is Dr. Smith's clinic.\nYour prescription is ready. Please confirm your date of birth and insurance number.",
+              false, "Clinics do verify patient identity by phone.",
+              "Legit: routine medical call (verify by calling back)." },
 
-                // ==================== LINK (10 штук) ====================
-                { CH_LINK, "Link found in a message",
-                  "http://google.com-safe-login.com/auth",
-                  true, "The real domain is 'com-safe-login.com', not google.com.",
-                  "Malicious: brand name placed in a subdomain trick." },
+            { CH_LINK, "Link found in a message",
+              "http://google.com-safe-login.com/auth",
+              true, "The real domain is 'com-safe-login.com', not google.com.",
+              "Malicious: brand name placed in a subdomain trick." },
 
-                { CH_LINK, "Link found in a message",
-                  "https://github.com/user/project",
-                  false, "HTTPS + the real github.com domain.",
-                  "Safe: legitimate well-known host." },
+            { CH_LINK, "Link found in a message",
+              "https://github.com/user/project",
+              false, "HTTPS + the real github.com domain.",
+              "Safe: legitimate well-known host." },
 
-                { CH_LINK, "Link found in a message",
-                  "http://vk-gift.ru/win",
-                  true, "Not the real VK domain, 'gift' bait, no HTTPS.",
-                  "Malicious: fake giveaway domain." },
+            { CH_LINK, "Link found in a message",
+              "http://vk-gift.ru/win",
+              true, "Not the real VK domain, 'gift' bait, no HTTPS.",
+              "Malicious: fake giveaway domain." },
 
-                { CH_LINK, "Link found in a message",
-                  "https://en.cppreference.com/w/cpp",
-                  false, "Official C++ documentation site.",
-                  "Safe: trusted educational resource." },
+            { CH_LINK, "Link found in a message",
+              "https://en.cppreference.com/w/cpp",
+              false, "Official C++ documentation site.",
+              "Safe: trusted educational resource." },
 
-                { CH_LINK, "Link found in a message",
-                  "http://192.168.13.77:8080/invoice.exe",
-                  true, "Raw IP + executable download = red flag.",
-                  "Malicious: direct malware payload." },
+            { CH_LINK, "Link found in a message",
+              "http://192.168.13.77:8080/invoice.exe",
+              true, "Raw IP + executable download = red flag.",
+              "Malicious: direct malware payload." },
 
-                { CH_LINK, "QR code on a parking meter",
-                  "https://pay-parking-city.info/scan?id=8821",
-                  true, "Real city parking uses official .gov domain.",
-                  "Quishing: fake QR code on physical object." },
+            { CH_LINK, "QR code on a parking meter",
+              "https://pay-parking-city.info/scan?id=8821",
+              true, "Real city parking uses official .gov domain.",
+              "Quishing: fake QR code on physical object." },
 
-                { CH_LINK, "Browser popup",
-                  "https://chrome-update-now.com/install",
-                  true, "Chrome updates only via the browser itself, not websites.",
-                  "Fake browser update: installs adware." },
+            { CH_LINK, "Browser popup",
+              "https://chrome-update-now.com/install",
+              true, "Chrome updates only via the browser itself, not websites.",
+              "Fake browser update: installs adware." },
 
-                { CH_LINK, "Link in a news article",
-                  "https://www.bbc.com/news/world-65432100",
-                  false, "Real bbc.com domain, HTTPS, expected news URL.",
-                  "Safe: legitimate news source." },
+            { CH_LINK, "Link in a news article",
+              "https://www.bbc.com/news/world-65432100",
+              false, "Real bbc.com domain, HTTPS, expected news URL.",
+              "Safe: legitimate news source." },
 
-                { CH_LINK, "SMS from 'DHL'",
-                  "http://dhl-parcel-fee.ru/pay?track=RU9921",
-                  true, "Real DHL uses dhl.com, not dhl-parcel-fee.ru.",
-                  "Smishing: SMS with malicious payment link." },
+            { CH_LINK, "SMS from 'DHL'",
+              "http://dhl-parcel-fee.ru/pay?track=RU9921",
+              true, "Real DHL uses dhl.com, not dhl-parcel-fee.ru.",
+              "Smishing: SMS with malicious payment link." },
 
-                { CH_LINK, "Link in a job posting",
-                  "https://drive.google.com/file/d/1AbC.../view",
-                  false, "Real Google Drive share link, HTTPS.",
-                  "Safe: standard file sharing (still verify the sender)." }
+            { CH_LINK, "Link in a job posting",
+              "https://drive.google.com/file/d/1AbC.../view",
+              false, "Real Google Drive share link, HTTPS.",
+              "Safe: standard file sharing (still verify the sender)." }
         };
 
         events = {
@@ -560,38 +607,29 @@ private:
         };
     }
 
-    // ====================================================================
-    //  TUTORIAL RENDERING
-    // ====================================================================
     void DrawTutorial() {
-        // Фон
-        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, C_BG);
+        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, currentPalette.bg);
 
-        // Заголовок
-        DrawTextCentered("TUTORIAL - CYBER THREAT BASICS", SCREEN_W / 2, 30, 36, C_ACCENT);
-        DrawTextCentered(TextFormat("Slide %d of 3", tutorialSlide + 1), SCREEN_W / 2, 75, 20, C_DIM);
+        DrawTextCentered("TUTORIAL - CYBER THREAT BASICS", SCREEN_W / 2, 30, 36, currentPalette.accent);
+        DrawTextCentered(TextFormat("Slide %d of 3", tutorialSlide + 1), SCREEN_W / 2, 75, 20, currentPalette.dim);
 
-        // Прогресс-бар слайдов
         Rectangle progBg = { 100.0f, 105.0f, (float)SCREEN_W - 200.0f, 8.0f };
-        DrawRectangleRounded(progBg, 0.5f, 4, C_PANEL2);
+        DrawRectangleRounded(progBg, 0.5f, 4, currentPalette.panel2);
         Rectangle progFill = progBg;
         progFill.width = progBg.width * ((float)(tutorialSlide + 1) / 3.0f);
-        DrawRectangleRounded(progFill, 0.5f, 4, C_ACCENT);
+        DrawRectangleRounded(progFill, 0.5f, 4, currentPalette.accent);
 
-        // Основной контент
         Rectangle card = { 80.0f, 130.0f, (float)SCREEN_W - 160.0f, 450.0f };
-        DrawPanel(card, C_PANEL, C_PANEL2);
+        DrawPanel(card, currentPalette.panel, currentPalette.panel2);
 
-        // Контент в зависимости от слайда
         int contentX = (int)card.x + 30;
         int contentY = (int)card.y + 30;
 
         if (tutorialSlide == 0) {
-            // === СЛАЙД 1: EMAIL ===
-            DrawText("1. PHISHING EMAILS", contentX, contentY, 32, C_ACCENT);
+            DrawText("1. PHISHING EMAILS", contentX, contentY, 32, currentPalette.accent);
             contentY += 50;
 
-            DrawText("What to look for:", contentX, contentY, 22, C_WARN);
+            DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn);
             contentY += 35;
 
             std::vector<std::string> flags = {
@@ -602,26 +640,25 @@ private:
                 "Too good to be true: 'You won a prize!' without entering"
             };
             for (const auto& flag : flags) {
-                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, C_TEXT);
+                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text);
                 contentY += 28;
             }
 
             contentY += 20;
-            DrawText("Example of a phishing email:", contentX, contentY, 20, C_BAD);
+            DrawText("Example of a phishing email:", contentX, contentY, 20, currentPalette.bad);
             contentY += 30;
             DrawRectangle(contentX, contentY, (int)card.width - 60, 90, Color{ 40, 20, 20, 255 });
-            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, C_BAD);
-            DrawText("From: security@sber-bank-verify.ru", contentX + 15, contentY + 10, 16, C_DIM);
-            DrawText("Your card is BLOCKED! Enter PIN to unlock:", contentX + 15, contentY + 35, 18, C_TEXT);
-            DrawText("http://sberbank-secure.info/unlock", contentX + 15, contentY + 60, 16, C_BAD);
+            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, currentPalette.bad);
+            DrawText("From: security@sber-bank-verify.ru", contentX + 15, contentY + 10, 16, currentPalette.dim);
+            DrawText("Your card is BLOCKED! Enter PIN to unlock:", contentX + 15, contentY + 35, 18, currentPalette.text);
+            DrawText("http://sberbank-secure.info/unlock", contentX + 15, contentY + 60, 16, currentPalette.bad);
 
         }
         else if (tutorialSlide == 1) {
-            // === СЛАЙД 2: CALLS ===
-            DrawText("2. VISHING (PHONE SCAMS)", contentX, contentY, 32, C_WARN);
+            DrawText("2. VISHING (PHONE SCAMS)", contentX, contentY, 32, currentPalette.warn);
             contentY += 50;
 
-            DrawText("What to look for:", contentX, contentY, 22, C_WARN);
+            DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn);
             contentY += 35;
 
             std::vector<std::string> flags = {
@@ -632,26 +669,25 @@ private:
                 "AI voice clones of relatives asking for money"
             };
             for (const auto& flag : flags) {
-                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, C_TEXT);
+                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text);
                 contentY += 28;
             }
 
             contentY += 20;
-            DrawText("Example of a scam call:", contentX, contentY, 20, C_BAD);
+            DrawText("Example of a scam call:", contentX, contentY, 20, currentPalette.bad);
             contentY += 30;
             DrawRectangle(contentX, contentY, (int)card.width - 60, 90, Color{ 40, 20, 20, 255 });
-            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, C_BAD);
-            DrawText("Caller: 'This is Microsoft Support.'", contentX + 15, contentY + 10, 18, C_TEXT);
-            DrawText("'We found a virus on your PC.'", contentX + 15, contentY + 35, 18, C_TEXT);
-            DrawText("'Download AnyDesk so we can fix it remotely.'", contentX + 15, contentY + 60, 18, C_BAD);
+            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, currentPalette.bad);
+            DrawText("Caller: 'This is Microsoft Support.'", contentX + 15, contentY + 10, 18, currentPalette.text);
+            DrawText("'We found a virus on your PC.'", contentX + 15, contentY + 35, 18, currentPalette.text);
+            DrawText("'Download AnyDesk so we can fix it remotely.'", contentX + 15, contentY + 60, 18, currentPalette.bad);
 
         }
         else if (tutorialSlide == 2) {
-            // === СЛАЙД 3: LINKS ===
-            DrawText("3. MALICIOUS LINKS", contentX, contentY, 32, C_GOOD);
+            DrawText("3. MALICIOUS LINKS", contentX, contentY, 32, currentPalette.good);
             contentY += 50;
 
-            DrawText("What to look for:", contentX, contentY, 22, C_WARN);
+            DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn);
             contentY += 35;
 
             std::vector<std::string> flags = {
@@ -662,36 +698,33 @@ private:
                 "Shortened URLs: bit.ly/xxx - can hide anything"
             };
             for (const auto& flag : flags) {
-                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, C_TEXT);
+                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text);
                 contentY += 28;
             }
 
             contentY += 20;
-            DrawText("Example of a malicious link:", contentX, contentY, 20, C_BAD);
+            DrawText("Example of a malicious link:", contentX, contentY, 20, currentPalette.bad);
             contentY += 30;
             DrawRectangle(contentX, contentY, (int)card.width - 60, 90, Color{ 40, 20, 20, 255 });
-            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, C_BAD);
-            DrawText("Looks like: http://google.com-login.com/auth", contentX + 15, contentY + 10, 18, C_TEXT);
-            DrawText("Real domain: google.com-login.com (NOT google.com!)", contentX + 15, contentY + 40, 18, C_BAD);
-            DrawText("Always check the REAL domain after the last dot.", contentX + 15, contentY + 65, 16, C_WARN);
+            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, currentPalette.bad);
+            DrawText("Looks like: http://google.com-login.com/auth", contentX + 15, contentY + 10, 18, currentPalette.text);
+            DrawText("Real domain: google.com-login.com (NOT google.com!)", contentX + 15, contentY + 40, 18, currentPalette.bad);
+            DrawText("Always check the REAL domain after the last dot.", contentX + 15, contentY + 65, 16, currentPalette.warn);
         }
 
-        // Кнопки навигации
         float btnY = 600.0f;
         float btnH = 50.0f;
         float btnW = 200.0f;
 
-        // Кнопка "Назад"
         Rectangle btnPrev = { 100.0f, btnY, btnW, btnH };
         bool prevEnabled = tutorialSlide > 0;
-        if (DrawButton(btnPrev, "PREV [LEFT]", C_DIM, prevEnabled, "")) {
+        if (DrawButton(btnPrev, "PREV [LEFT]", currentPalette.dim, prevEnabled, "")) {
             if (tutorialSlide > 0) tutorialSlide--;
         }
 
-        // Кнопка "Далее / Завершить"
         Rectangle btnNext = { 350.0f, btnY, btnW, btnH };
         std::string nextLabel = (tutorialSlide < 2) ? "NEXT [RIGHT]" : "FINISH [ENTER]";
-        if (DrawButton(btnNext, nextLabel, C_GOOD, true, "")) {
+        if (DrawButton(btnNext, nextLabel, currentPalette.good, true, "")) {
             tutorialSlide++;
             if (tutorialSlide >= 3) {
                 saveData.tutorialCompleted = true;
@@ -701,22 +734,19 @@ private:
             }
         }
 
-        // Кнопка "Пропустить"
         Rectangle btnSkip = { 600.0f, btnY, btnW, btnH };
-        if (DrawButton(btnSkip, "SKIP [S]", C_BAD, true, "")) {
+        if (DrawButton(btnSkip, "SKIP [S]", currentPalette.bad, true, "")) {
             saveData.tutorialCompleted = true;
             SaveGame(saveData);
             state = ST_MENU;
         }
 
-        // Подсказка внизу
         DrawTextCentered("LEFT/RIGHT to navigate  |  ENTER to continue  |  S to skip",
-            SCREEN_W / 2, 670, 16, C_DIM);
+            SCREEN_W / 2, 670, 16, currentPalette.dim);
 
-        // Бонус-уведомление на последнем слайде
         if (tutorialSlide == 2) {
             DrawTextCentered("BONUS: You'll get 5 hints instead of 3!",
-                SCREEN_W / 2, 690, 18, C_WARN);
+                SCREEN_W / 2, 690, 18, currentPalette.warn);
         }
     }
 
@@ -881,81 +911,80 @@ private:
         }
     }
 
-    // ---------------- rendering ----------------
     void DrawHUD() {
-        DrawRectangle(0, 0, SCREEN_W, 82, C_PANEL);
-        DrawRectangle(0, 82, SCREEN_W, 2, C_ACCENT);
+        DrawRectangle(0, 0, SCREEN_W, 82, currentPalette.panel);
+        DrawRectangle(0, 82, SCREEN_W, 2, currentPalette.accent);
 
-        DrawText(TextFormat("$ %d", player.money), 20, 12, 26, C_GOOD);
-        DrawTextCentered(TextFormat("ROUND %d / %d", round, MAX_ROUNDS), SCREEN_W / 2, 14, 22, C_TEXT);
-        DrawTextRight("RANK: " + player.RankName(), SCREEN_W - 20, 14, 22, C_WARN);
+        DrawText(TextFormat("$ %d", player.money), 20, 12, 26, currentPalette.good);
+        DrawTextCentered(TextFormat("ROUND %d / %d", round, MAX_ROUNDS), SCREEN_W / 2, 14, 22, currentPalette.text);
+        DrawTextRight("RANK: " + player.RankName(), SCREEN_W - 20, 14, 22, currentPalette.warn);
 
-        DrawText(TextFormat("XP %d   LVL %d", player.xp, player.level), 20, 50, 18, C_DIM);
+        DrawText(TextFormat("XP %d   LVL %d", player.xp, player.level), 20, 50, 18, currentPalette.dim);
         DrawText(TextFormat("HINTS: %d", player.hints), 300, 50, 18,
-            player.hints > 0 ? C_ACCENT : C_BAD);
+            player.hints > 0 ? currentPalette.accent : currentPalette.bad);
         DrawText(TextFormat("COMBO: x%d", player.combo), 470, 50, 18,
-            player.combo > 0 ? C_WARN : C_DIM);
+            player.combo > 0 ? currentPalette.warn : currentPalette.dim);
         if (player.multiplier > 1)
-            DrawText(TextFormat("SCORE x%d", player.multiplier), 640, 50, 18, C_GOOD);
+            DrawText(TextFormat("SCORE x%d", player.multiplier), 640, 50, 18, currentPalette.good);
 
         Rectangle hpBg = { 810.0f, 48.0f, 170.0f, 14.0f };
-        DrawRectangleRounded(hpBg, 0.5f, 6, C_PANEL2);
+        DrawRectangleRounded(hpBg, 0.5f, 6, currentPalette.panel2);
         float hpPct = (float)player.integrity / (float)MAX_INTEGRITY;
         Rectangle hpFill = hpBg;
         hpFill.width = hpBg.width * hpPct;
         if (hpFill.width > 2.0f) {
-            Color hpCol = hpPct > 0.5f ? C_GOOD : (hpPct > 0.25f ? C_WARN : C_HP);
+            Color hpCol = hpPct > 0.5f ? currentPalette.good : (hpPct > 0.25f ? currentPalette.warn : currentPalette.hp);
             DrawRectangleRounded(hpFill, 0.5f, 6, hpCol);
         }
-        DrawTextRight(TextFormat("HP %d/%d", player.integrity, MAX_INTEGRITY), SCREEN_W - 20, 50, 14, C_HP);
+        DrawTextRight(TextFormat("HP %d/%d", player.integrity, MAX_INTEGRITY), SCREEN_W - 20, 50, 14, currentPalette.hp);
 
         int prev = player.PrevRankThreshold();
         int next = player.NextRankThreshold();
         float p = (next > prev) ? (float)(player.xp - prev) / (float)(next - prev) : 1.0f;
         p = std::clamp(p, 0.0f, 1.0f);
         Rectangle bar = { 810.0f, 66.0f, 170.0f, 8.0f };
-        DrawRectangleRounded(bar, 0.5f, 4, C_PANEL2);
+        DrawRectangleRounded(bar, 0.5f, 4, currentPalette.panel2);
         Rectangle fill = bar; fill.width = bar.width * p;
-        if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 4, C_WARN);
+        if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 4, currentPalette.warn);
     }
 
     void DrawTimerBar() {
         float p = (timeLimit > 0.0f) ? timeLeft / timeLimit : 0.0f;
         p = std::clamp(p, 0.0f, 1.0f);
         Rectangle bar = { 40.0f, 98.0f, (float)SCREEN_W - 80.0f, 12.0f };
-        DrawRectangleRounded(bar, 0.5f, 6, C_PANEL2);
+        DrawRectangleRounded(bar, 0.5f, 6, currentPalette.panel2);
         Rectangle fill = bar; fill.width = bar.width * p;
-        Color col = (p > 0.5f) ? C_GOOD : (p > 0.25f ? C_WARN : C_BAD);
+        Color col = (p > 0.5f) ? currentPalette.good : (p > 0.25f ? currentPalette.warn : currentPalette.bad);
         if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 6, col);
         DrawTextRight(TextFormat("%.1f s", timeLeft), SCREEN_W - 40, 114, 16, col);
     }
 
     void DrawChallengeCard() {
         Rectangle card = { 40.0f, 140.0f, (float)SCREEN_W - 80.0f, 290.0f };
-        DrawPanel(card, C_PANEL, C_PANEL2);
+        DrawPanel(card, currentPalette.panel, currentPalette.panel2);
 
         const char* title = "INCOMING E-MAIL";
         const char* label = "From:";
-        Color accent = C_ACCENT;
-        if (cur.type == CH_CALL) { title = "INCOMING CALL"; label = "Caller:"; accent = C_WARN; }
-        if (cur.type == CH_LINK) { title = "LINK CHECK";    label = "Source:"; accent = C_GOOD; }
+        Color accent = currentPalette.accent;
+        if (cur.type == CH_CALL) { title = "INCOMING CALL"; label = "Caller:"; accent = currentPalette.warn; }
+        if (cur.type == CH_LINK) { title = "LINK CHECK";    label = "Source:"; accent = currentPalette.good; }
 
         DrawRectangle((int)card.x, (int)card.y, 6, (int)card.height, accent);
         DrawText(title, (int)card.x + 24, (int)card.y + 18, 22, accent);
         DrawText(TextFormat("%s %s", label, cur.from.c_str()),
-            (int)card.x + 24, (int)card.y + 52, 18, C_DIM);
-        DrawRectangle((int)card.x + 24, (int)card.y + 80, (int)card.width - 48, 1, C_PANEL2);
+            (int)card.x + 24, (int)card.y + 52, 18, currentPalette.dim);
+        DrawRectangle((int)card.x + 24, (int)card.y + 80, (int)card.width - 48, 1, currentPalette.panel2);
 
         DrawWrappedText(cur.body, (int)card.x + 24, (int)card.y + 98,
-            (int)card.width - 48, 22, C_TEXT);
+            (int)card.width - 48, 22, currentPalette.text);
 
         if (hintShown) {
             Rectangle hb = { card.x + 20.0f, card.y + card.height - 70.0f,
                              card.width - 40.0f, 54.0f };
-            DrawPanel(hb, Color{ 30, 45, 55, 255 }, C_ACCENT);
-            DrawText("HINT:", (int)hb.x + 14, (int)hb.y + 8, 16, C_ACCENT);
+            DrawPanel(hb, Color{ 30, 45, 55, 255 }, currentPalette.accent);
+            DrawText("HINT:", (int)hb.x + 14, (int)hb.y + 8, 16, currentPalette.accent);
             DrawWrappedText(cur.hint, (int)hb.x + 70, (int)hb.y + 8,
-                (int)hb.width - 90, 17, C_TEXT);
+                (int)hb.width - 90, 17, currentPalette.text);
         }
     }
 
@@ -971,12 +1000,12 @@ private:
         if (cur.type == CH_LINK) { trustLabel = "VISIT LINK"; blockLabel = "DO NOT VISIT"; }
 
         bool play = (state == ST_PLAY);
-        if (DrawButton(b1, trustLabel, C_GOOD, play, "[1]") && play) Resolve(true);
-        if (DrawButton(b2, blockLabel, C_BAD, play, "[2]") && play) Resolve(false);
+        if (DrawButton(b1, trustLabel, currentPalette.good, play, "[1]") && play) Resolve(true);
+        if (DrawButton(b2, blockLabel, currentPalette.bad, play, "[2]") && play) Resolve(false);
 
         bool hintEnabled = play && player.hints > 0 && !hintShown;
         std::string hintLabel = hintShown ? "HINT USED" : TextFormat("HINT (%d)", player.hints);
-        if (DrawButton(b3, hintLabel, C_ACCENT, hintEnabled, "[H]") && hintEnabled) UseHint();
+        if (DrawButton(b3, hintLabel, currentPalette.accent, hintEnabled, "[H]") && hintEnabled) UseHint();
     }
 
     void DrawBanner() {
@@ -994,7 +1023,7 @@ private:
     void DrawFooter() {
         std::string footer = "1 - trust   |   2 - block   |   H - hint   |   ENTER - continue   |   ESC - quit";
         if (isExpertMode) footer += "   [EXPERT MODE]";
-        DrawText(footer.c_str(), 40, SCREEN_H - 40, 16, C_DIM);
+        DrawText(footer.c_str(), 40, SCREEN_H - 40, 16, currentPalette.dim);
     }
 
     void DrawGlitch() {
@@ -1009,8 +1038,8 @@ private:
     void DrawFeedback() {
         DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(BLACK, 0.78f));
         Rectangle p = { 150.0f, 150.0f, 700.0f, 400.0f };
-        Color accent = feedbackGood ? C_GOOD : C_BAD;
-        DrawPanel(p, C_PANEL, accent);
+        Color accent = feedbackGood ? currentPalette.good : currentPalette.bad;
+        DrawPanel(p, currentPalette.panel, accent);
 
         DrawTextCentered(feedbackTitle, SCREEN_W / 2, (int)p.y + 26, 40, accent);
         DrawRectangle((int)p.x + 40, (int)p.y + 84, (int)p.width - 80, 2, accent);
@@ -1018,91 +1047,94 @@ private:
         int y = (int)p.y + 106;
         for (const std::string& line : feedbackLines) {
             if (line.empty()) { y += 12; continue; }
-            Color c = C_TEXT;
+            Color c = currentPalette.text;
             if (line.rfind("+$", 0) == 0 || line.rfind("COMBO", 0) == 0 ||
-                line.rfind("LEVEL", 0) == 0 || line.rfind("NEW RANK", 0) == 0) c = C_GOOD;
-            if (line.rfind("-$", 0) == 0 || line.rfind("-HP", 0) == 0) c = C_BAD;
+                line.rfind("LEVEL", 0) == 0 || line.rfind("NEW RANK", 0) == 0) c = currentPalette.good;
+            if (line.rfind("-$", 0) == 0 || line.rfind("-HP", 0) == 0) c = currentPalette.bad;
             y = DrawWrappedText(line, (int)p.x + 40, y, (int)p.width - 80, 20, c);
         }
 
         DrawTextCentered(bankrupt ? "PRESS ENTER  -  SYSTEM COMPROMISED"
             : "PRESS ENTER TO CONTINUE",
-            SCREEN_W / 2, (int)(p.y + p.height) - 40, 18, C_DIM);
+            SCREEN_W / 2, (int)(p.y + p.height) - 40, 18, currentPalette.dim);
     }
 
     void DrawGameOver() {
         DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(BLACK, 0.88f));
         Rectangle p = { 180.0f, 110.0f, 640.0f, 480.0f };
-        DrawPanel(p, C_PANEL, C_ACCENT);
+        DrawPanel(p, currentPalette.panel, currentPalette.accent);
 
         const char* goTitle = bankrupt ? "SYSTEM COMPROMISED" : "RUN COMPLETE";
-        Color goColor = bankrupt ? C_BAD : C_ACCENT;
+        Color goColor = bankrupt ? currentPalette.bad : currentPalette.accent;
         if (isExpertMode) goTitle = "EXPERT RUN COMPLETE";
         DrawTextCentered(goTitle, SCREEN_W / 2, (int)p.y + 26, 40, goColor);
 
         int y = (int)p.y + 100;
-        DrawText(TextFormat("Money:        $%d", player.money), (int)p.x + 60, y, 22, C_GOOD); y += 36;
-        DrawText(TextFormat("Experience:   %d XP", player.xp), (int)p.x + 60, y, 22, C_TEXT); y += 36;
-        DrawText(TextFormat("Level:        %d", player.level), (int)p.x + 60, y, 22, C_TEXT); y += 36;
-        DrawText(TextFormat("Final rank:   %s", player.RankName().c_str()), (int)p.x + 60, y, 22, C_WARN); y += 36;
-        DrawText(TextFormat("Correct:      %d", player.correct), (int)p.x + 60, y, 22, C_GOOD); y += 36;
-        DrawText(TextFormat("Mistakes:     %d", player.wrong), (int)p.x + 60, y, 22, C_BAD);  y += 36;
-        DrawText(TextFormat("Best combo:   x%d", player.bestCombo), (int)p.x + 60, y, 22, C_TEXT); y += 44;
+        DrawText(TextFormat("Money:        $%d", player.money), (int)p.x + 60, y, 22, currentPalette.good); y += 36;
+        DrawText(TextFormat("Experience:   %d XP", player.xp), (int)p.x + 60, y, 22, currentPalette.text); y += 36;
+        DrawText(TextFormat("Level:        %d", player.level), (int)p.x + 60, y, 22, currentPalette.text); y += 36;
+        DrawText(TextFormat("Final rank:   %s", player.RankName().c_str()), (int)p.x + 60, y, 22, currentPalette.warn); y += 36;
+        DrawText(TextFormat("Correct:      %d", player.correct), (int)p.x + 60, y, 22, currentPalette.good); y += 36;
+        DrawText(TextFormat("Mistakes:     %d", player.wrong), (int)p.x + 60, y, 22, currentPalette.bad);  y += 36;
+        DrawText(TextFormat("Best combo:   x%d", player.bestCombo), (int)p.x + 60, y, 22, currentPalette.text); y += 44;
 
         const char* verdict;
         Color vc;
-        if (player.money >= 3500) { verdict = "OUTSTANDING - real security expert!"; vc = C_GOOD; }
-        else if (player.money >= 2000) { verdict = "GOOD JOB - solid awareness.";         vc = C_ACCENT; }
-        else if (player.money >= 1000) { verdict = "NOT BAD - keep training.";            vc = C_WARN; }
-        else { verdict = "WEAK - the scammers won this time.";vc = C_BAD; }
+        if (player.money >= 3500) { verdict = "OUTSTANDING - real security expert!"; vc = currentPalette.good; }
+        else if (player.money >= 2000) { verdict = "GOOD JOB - solid awareness.";         vc = currentPalette.accent; }
+        else if (player.money >= 1000) { verdict = "NOT BAD - keep training.";            vc = currentPalette.warn; }
+        else { verdict = "WEAK - the scammers won this time.";vc = currentPalette.bad; }
         DrawTextCentered(verdict, SCREEN_W / 2, y, 20, vc);
 
         DrawTextCentered("R / ENTER - play again      ESC - menu",
-            SCREEN_W / 2, (int)(p.y + p.height) - 40, 18, C_DIM);
+            SCREEN_W / 2, (int)(p.y + p.height) - 40, 18, currentPalette.dim);
     }
 
     void DrawMenu() {
-        DrawTextCentered("CYBER DEFENDER", SCREEN_W / 2, 80, 56, C_ACCENT);
-        DrawTextCentered("Can you spot the scam?", SCREEN_W / 2, 145, 24, C_DIM);
+        DrawTextCentered("CYBER DEFENDER", SCREEN_W / 2, 80, 56, currentPalette.accent);
+        DrawTextCentered("Can you spot the scam?", SCREEN_W / 2, 145, 24, currentPalette.dim);
 
         if (saveData.bestMoney > 0) {
             DrawTextCentered(TextFormat("BEST: $%d  |  RANK: %s", saveData.bestMoney, saveData.bestRank.c_str()),
-                SCREEN_W / 2, 185, 18, C_WARN);
+                SCREEN_W / 2, 185, 18, currentPalette.warn);
         }
 
         Rectangle p = { 200.0f, 210.0f, 600.0f, 260.0f };
-        DrawPanel(p, C_PANEL, C_PANEL2);
+        DrawPanel(p, currentPalette.panel, currentPalette.panel2);
 
         int y = (int)p.y + 26;
         y = DrawWrappedText("You get 10 rounds. Each round shows an e-mail, a phone call or a link.",
-            (int)p.x + 30, y, (int)p.width - 60, 20, C_TEXT);
+            (int)p.x + 30, y, (int)p.width - 60, 20, currentPalette.text);
         y = DrawWrappedText("Decide fast: TRUST it or BLOCK it. Wrong answers cost money AND integrity.",
-            (int)p.x + 30, y + 6, (int)p.width - 60, 20, C_TEXT);
+            (int)p.x + 30, y + 6, (int)p.width - 60, 20, currentPalette.text);
         y = DrawWrappedText("Use HINTS (H) when unsure - you only have 3.",
-            (int)p.x + 30, y + 6, (int)p.width - 60, 20, C_ACCENT);
+            (int)p.x + 30, y + 6, (int)p.width - 60, 20, currentPalette.accent);
         y = DrawWrappedText("Random events can help or hurt. Combos and XP raise your rank.",
-            (int)p.x + 30, y + 6, (int)p.width - 60, 20, C_WARN);
+            (int)p.x + 30, y + 6, (int)p.width - 60, 20, currentPalette.warn);
         DrawWrappedText("Ranks: ROOKIE > AMATEUR > EXPERT > MASTER > LEGEND",
-            (int)p.x + 30, y + 6, (int)p.width - 60, 18, C_DIM);
+            (int)p.x + 30, y + 6, (int)p.width - 60, 18, currentPalette.dim);
 
         float pulse = 0.6f + 0.4f * (float)(0.5 + 0.5 * sin(GetTime() * 3.0));
-        Color c = C_GOOD; c.a = (unsigned char)(255 * pulse);
+        Color c = currentPalette.good; c.a = (unsigned char)(255 * pulse);
         DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 510, 28, c);
 
         if (saveData.expertUnlocked) {
-            Color ec = C_WARN; ec.a = (unsigned char)(255 * pulse);
+            Color ec = currentPalette.warn; ec.a = (unsigned char)(255 * pulse);
             DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 555, 22, ec);
         }
         else {
-            DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 555, 16, C_DIM);
+            DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 555, 16, currentPalette.dim);
         }
 
-        // Показываем если туториал ещё не пройден
         if (!saveData.tutorialCompleted) {
-            DrawTextCentered("[TUTORIAL will start on first play]", SCREEN_W / 2, 590, 16, C_WARN);
+            DrawTextCentered("[TUTORIAL will start on first play]", SCREEN_W / 2, 590, 16, currentPalette.warn);
         }
 
-        DrawTextCentered("ESC - quit", SCREEN_W / 2, 610, 16, C_DIM);
+        // Отображение текущей темы
+        DrawTextCentered(TextFormat("THEME: %s [T to switch]", THEMES[saveData.currentTheme].name.c_str()),
+            SCREEN_W / 2, 620, 18, currentPalette.accent);
+
+        DrawTextCentered("ESC - quit", SCREEN_W / 2, 650, 16, currentPalette.dim);
     }
 };
 
@@ -1112,7 +1144,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.4 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
