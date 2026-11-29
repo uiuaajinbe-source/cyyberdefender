@@ -1,7 +1,12 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.2.2
+ *  CYBER DEFENDER v1.3
  *  C++17 + raylib 4.x / 5.x
- *  FIX: removed windows.h (broke Rectangle type), kept sound support
+ *  NEW: +12 new threat scenarios (27 total)
+ *       - Smishing (SMS phishing)
+ *       - BEC (Business Email Compromise)
+ *       - Tech support scam
+ *       - Fake QR codes, drive-by downloads
+ *       - Fake browser/OS updates
  **********************************************************************/
 
 #include "raylib.h"
@@ -37,7 +42,7 @@ static const Color C_DIM = { 140, 150, 170, 255 };
 static const Color C_HP = { 255,  80,  80, 255 };
 
 // ====================================================================
-//  DATA STRUCTURES (все поля инициализированы — убирает C26495)
+//  DATA STRUCTURES
 // ====================================================================
 enum ChallengeType { CH_EMAIL = 0, CH_CALL = 1, CH_LINK = 2 };
 enum GameState { ST_MENU = 0, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER };
@@ -226,7 +231,6 @@ public:
         rng.seed(std::random_device{}());
         saveData = LoadSave();
 
-        // === ЗВУКИ ===
         InitAudioDevice();
         soundCorrect = LoadSound("correct.wav");
         soundWrong = LoadSound("wrong.wav");
@@ -250,9 +254,7 @@ public:
     }
 
     void PlaySoundSafe(Sound& sound) {
-        if (soundsLoaded && sound.stream.buffer != NULL) {
-            PlaySound(sound);
-        }
+        if (soundsLoaded && sound.stream.buffer != NULL) PlaySound(sound);
     }
 
     void Reset() {
@@ -353,7 +355,6 @@ private:
     std::vector<RandomEvent> events;
     std::mt19937           rng;
 
-    // === ЗВУКИ ===
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
 
@@ -363,8 +364,12 @@ private:
     }
     bool Chance(int percent) { return RandInt(1, 100) <= percent; }
 
+    // ====================================================================
+    //  БАЗА УГРОЗ: 27 сценариев (было 15, стало 27)
+    // ====================================================================
     void LoadData() {
         challenges = {
+            // ==================== EMAIL (10 штук) ====================
             { CH_EMAIL, "support@steam-help.ru",
               "Your Steam account has been locked!\nConfirm your identity here: http://steam-login.xyz/verify",
               true, "The domain 'steam-login.xyz' is not owned by Steam.",
@@ -395,50 +400,115 @@ private:
               false, "Real Google domain and no action requested.",
               "Legit: informational security notice." },
 
-            { CH_CALL, "Unknown number",
-              "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.",
-              true, "Nobody legitimate ever needs your SMS code.",
-              "Vishing: SMS code = account takeover." },
+              // --- НОВЫЕ EMAIL ---
+              { CH_EMAIL, "ceo@yourcompany-internal.net",
+                "I am in a meeting right now.\nPlease buy $5000 in gift cards and send me the codes ASAP.",
+                true, "Real CEO would never ask for gift cards by email.",
+                "BEC (Business Email Compromise): spoofed executive email." },
 
-            { CH_CALL, "+1 (555) 019-22",
-              "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.",
-              true, "IT support never asks for your password.",
-              "Vishing: password harvesting under a fake pretext." },
+              { CH_EMAIL, "hr@yourcompany.com",
+                "Please review the updated remote work policy.\nDocument attached as PDF.",
+                false, "Internal HR domain, expected HR communication.",
+                "Legit: routine HR announcement." },
 
-            { CH_CALL, "Courier service",
-              "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.",
-              false, "No money, no codes, no personal data requested.",
-              "Legit: plain delivery notification." },
+              { CH_EMAIL, "invoices@amaz0n-orders.com",
+                "Your order #78231 was charged $1,299.\nIf this wasn't you, call our support: +1-800-555-0199",
+                true, "Domain 'amaz0n-orders.com' uses zero instead of 'o'.",
+                "Phishing: typosquatting of Amazon domain." },
 
-            { CH_CALL, "Family number (spoofed?)",
-              "Mom, it's me! I'm in trouble.\nSend 50,000 to this number right now, I'll explain later.",
-              true, "Urgency + money + 'don't tell anyone' = scam.",
-              "Vishing: 'relative in trouble' scheme, possibly AI voice." },
+              { CH_EMAIL, "security@linkedin.com",
+                "Someone viewed your profile 5 times today.\nSee who it was: https://linkedin.com/viewers",
+                false, "Real linkedin.com domain, no data requested.",
+                "Legit: standard LinkedIn notification." },
 
-            { CH_LINK, "Link found in a message",
-              "http://google.com-safe-login.com/auth",
-              true, "The real domain is 'com-safe-login.com', not google.com.",
-              "Malicious: brand name placed in a subdomain trick." },
+                // ==================== CALL (7 штук) ====================
+                { CH_CALL, "Unknown number",
+                  "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.",
+                  true, "Nobody legitimate ever needs your SMS code.",
+                  "Vishing: SMS code = account takeover." },
 
-            { CH_LINK, "Link found in a message",
-              "https://github.com/user/project",
-              false, "HTTPS + the real github.com domain.",
-              "Safe: legitimate well-known host." },
+                { CH_CALL, "+1 (555) 019-22",
+                  "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.",
+                  true, "IT support never asks for your password.",
+                  "Vishing: password harvesting under a fake pretext." },
 
-            { CH_LINK, "Link found in a message",
-              "http://vk-gift.ru/win",
-              true, "Not the real VK domain, 'gift' bait, no HTTPS.",
-              "Malicious: fake giveaway domain." },
+                { CH_CALL, "Courier service",
+                  "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.",
+                  false, "No money, no codes, no personal data requested.",
+                  "Legit: plain delivery notification." },
 
-            { CH_LINK, "Link found in a message",
-              "https://en.cppreference.com/w/cpp",
-              false, "Official C++ documentation site.",
-              "Safe: trusted educational resource." },
+                { CH_CALL, "Family number (spoofed?)",
+                  "Mom, it's me! I'm in trouble.\nSend 50,000 to this number right now, I'll explain later.",
+                  true, "Urgency + money + 'don't tell anyone' = scam.",
+                  "Vishing: 'relative in trouble' scheme, possibly AI voice." },
 
-            { CH_LINK, "Link found in a message",
-              "http://192.168.13.77:8080/invoice.exe",
-              true, "Raw IP + executable download = red flag.",
-              "Malicious: direct malware payload." }
+                  // --- НОВЫЕ CALL ---
+                  { CH_CALL, "+1-800-MICROSOFT",
+                    "This is Microsoft Support. We detected a virus on your PC.\nPlease download AnyDesk so we can fix it remotely.",
+                    true, "Microsoft never calls users proactively.",
+                    "Tech support scam: remote access tool = full PC takeover." },
+
+                  { CH_CALL, "IRS Tax Department",
+                    "You owe $4,800 in unpaid taxes.\nPay immediately with a prepaid Visa card or we will freeze your accounts.",
+                    true, "IRS never demands payment by prepaid card.",
+                    "Government impersonation scam." },
+
+                  { CH_CALL, "Your doctor's office",
+                    "Hello, this is Dr. Smith's clinic.\nYour prescription is ready. Please confirm your date of birth and insurance number.",
+                    false, "Clinics do verify patient identity by phone.",
+                    "Legit: routine medical call (verify by calling back)." },
+
+                    // ==================== LINK (10 штук) ====================
+                    { CH_LINK, "Link found in a message",
+                      "http://google.com-safe-login.com/auth",
+                      true, "The real domain is 'com-safe-login.com', not google.com.",
+                      "Malicious: brand name placed in a subdomain trick." },
+
+                    { CH_LINK, "Link found in a message",
+                      "https://github.com/user/project",
+                      false, "HTTPS + the real github.com domain.",
+                      "Safe: legitimate well-known host." },
+
+                    { CH_LINK, "Link found in a message",
+                      "http://vk-gift.ru/win",
+                      true, "Not the real VK domain, 'gift' bait, no HTTPS.",
+                      "Malicious: fake giveaway domain." },
+
+                    { CH_LINK, "Link found in a message",
+                      "https://en.cppreference.com/w/cpp",
+                      false, "Official C++ documentation site.",
+                      "Safe: trusted educational resource." },
+
+                    { CH_LINK, "Link found in a message",
+                      "http://192.168.13.77:8080/invoice.exe",
+                      true, "Raw IP + executable download = red flag.",
+                      "Malicious: direct malware payload." },
+
+                      // --- НОВЫЕ LINK ---
+                      { CH_LINK, "QR code on a parking meter",
+                        "https://pay-parking-city.info/scan?id=8821",
+                        true, "Real city parking uses official .gov domain.",
+                        "Quishing: fake QR code on physical object." },
+
+                      { CH_LINK, "Browser popup",
+                        "https://chrome-update-now.com/install",
+                        true, "Chrome updates only via the browser itself, not websites.",
+                        "Fake browser update: installs adware." },
+
+                      { CH_LINK, "Link in a news article",
+                        "https://www.bbc.com/news/world-65432100",
+                        false, "Real bbc.com domain, HTTPS, expected news URL.",
+                        "Safe: legitimate news source." },
+
+                      { CH_LINK, "SMS from 'DHL'",
+                        "http://dhl-parcel-fee.ru/pay?track=RU9921",
+                        true, "Real DHL uses dhl.com, not dhl-parcel-fee.ru.",
+                        "Smishing: SMS with malicious payment link." },
+
+                      { CH_LINK, "Link in a job posting",
+                        "https://drive.google.com/file/d/1AbC.../view",
+                        false, "Real Google Drive share link, HTTPS.",
+                        "Safe: standard file sharing (still verify the sender)." }
         };
 
         events = {
@@ -837,7 +907,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.2.2 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.3 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
