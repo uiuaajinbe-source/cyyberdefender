@@ -1,13 +1,7 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER  —  cyber security training game
+ *  CYBER DEFENDER v1.2.2
  *  C++17 + raylib 4.x / 5.x
- *
- *  Features:
- *    - 3 challenge types: e-mail, phone call, URL
- *    - Hint system (3 hints per run, key H)
- *    - Random events (5 types, 35% chance per round)
- *    - XP / levels / 5 ranks
- *    - Combo streaks, score multiplier, timer, money
+ *  FIX: removed windows.h (broke Rectangle type), kept sound support
  **********************************************************************/
 
 #include "raylib.h"
@@ -16,6 +10,8 @@
 #include <random>
 #include <sstream>
 #include <algorithm>
+#include <fstream>
+#include <cmath>
 
  // ====================================================================
  //  CONSTANTS
@@ -26,9 +22,9 @@ static const int   MAX_ROUNDS = 10;
 static const float BASE_TIME = 12.0f;
 static const int   START_MONEY = 1000;
 static const int   START_HINTS = 3;
-static const int   EVENT_CHANCE = 35;   // percent
+static const int   MAX_INTEGRITY = 100;
+static const int   EVENT_CHANCE = 35;
 
-// Palette
 static const Color C_BG = { 16,  18,  27, 255 };
 static const Color C_PANEL = { 28,  32,  46, 255 };
 static const Color C_PANEL2 = { 38,  44,  62, 255 };
@@ -38,27 +34,28 @@ static const Color C_BAD = { 240,  70,  90, 255 };
 static const Color C_WARN = { 255, 190,  60, 255 };
 static const Color C_TEXT = { 235, 240, 250, 255 };
 static const Color C_DIM = { 140, 150, 170, 255 };
+static const Color C_HP = { 255,  80,  80, 255 };
 
 // ====================================================================
-//  DATA STRUCTURES
+//  DATA STRUCTURES (все поля инициализированы — убирает C26495)
 // ====================================================================
 enum ChallengeType { CH_EMAIL = 0, CH_CALL = 1, CH_LINK = 2 };
 enum GameState { ST_MENU = 0, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER };
 
 struct Challenge {
-    ChallengeType type;
-    std::string   from;       // sender / caller / source
-    std::string   body;
-    bool          malicious;
-    std::string   hint;
-    std::string   explain;
+    ChallengeType type = CH_EMAIL;
+    std::string   from = "";
+    std::string   body = "";
+    bool          malicious = false;
+    std::string   hint = "";
+    std::string   explain = "";
 };
 
 struct RandomEvent {
-    std::string name;
-    std::string effect;       // time | multiplier | hint | money
-    int         value;
-    std::string msg;
+    std::string name = "";
+    std::string effect = "";
+    int         value = 0;
+    std::string msg = "";
 };
 
 struct Rank { int threshold; const char* name; };
@@ -74,22 +71,18 @@ static const std::vector<Rank> RANKS = {
 // ====================================================================
 //  DRAW HELPERS
 // ====================================================================
-static void DrawTextCentered(const std::string& s, int centerX, int y, int size, Color col)
-{
+static void DrawTextCentered(const std::string& s, int centerX, int y, int size, Color col) {
     int w = MeasureText(s.c_str(), size);
     DrawText(s.c_str(), centerX - w / 2, y, size, col);
 }
 
-static void DrawTextRight(const std::string& s, int rightX, int y, int size, Color col)
-{
+static void DrawTextRight(const std::string& s, int rightX, int y, int size, Color col) {
     int w = MeasureText(s.c_str(), size);
     DrawText(s.c_str(), rightX - w, y, size, col);
 }
 
-// Word wrap + support of explicit '\n'. Returns Y after the last line.
 static int DrawWrappedText(const std::string& text, int x, int y,
-    int maxWidth, int size, Color col)
-{
+    int maxWidth, int size, Color col) {
     std::vector<std::string> paragraphs;
     std::string tmp;
     for (char c : text) {
@@ -119,16 +112,13 @@ static int DrawWrappedText(const std::string& text, int x, int y,
     return curY;
 }
 
-static void DrawPanel(Rectangle r, Color fill, Color border)
-{
+static void DrawPanel(Rectangle r, Color fill, Color border) {
     DrawRectangleRounded(r, 0.08f, 8, fill);
     DrawRectangleLinesEx(r, 2.0f, border);
 }
 
-// Draws a button and returns true if it was clicked this frame.
 static bool DrawButton(Rectangle r, const std::string& label,
-    Color accent, bool enabled, const std::string& keyTag)
-{
+    Color accent, bool enabled, const std::string& keyTag) {
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
 
@@ -153,11 +143,39 @@ static bool DrawButton(Rectangle r, const std::string& label,
 }
 
 // ====================================================================
+//  SAVE SYSTEM
+// ====================================================================
+struct SaveData {
+    int bestMoney = 0;
+    std::string bestRank = "ROOKIE";
+    bool expertUnlocked = false;
+};
+
+static SaveData LoadSave() {
+    SaveData data;
+    std::ifstream f("save.dat");
+    if (f.is_open()) {
+        f >> data.bestMoney >> data.bestRank >> data.expertUnlocked;
+        f.close();
+    }
+    return data;
+}
+
+static void SaveGame(const SaveData& data) {
+    std::ofstream f("save.dat");
+    if (f.is_open()) {
+        f << data.bestMoney << "\n" << data.bestRank << "\n" << data.expertUnlocked << "\n";
+        f.close();
+    }
+}
+
+// ====================================================================
 //  PLAYER
 // ====================================================================
 class Player {
 public:
     int money = START_MONEY;
+    int integrity = MAX_INTEGRITY;
     int xp = 0;
     int level = 1;
     int hints = START_HINTS;
@@ -203,7 +221,39 @@ public:
 // ====================================================================
 class Game {
 public:
-    Game() { LoadData(); rng.seed(std::random_device{}()); Reset(); }
+    Game() {
+        LoadData();
+        rng.seed(std::random_device{}());
+        saveData = LoadSave();
+
+        // === ЗВУКИ ===
+        InitAudioDevice();
+        soundCorrect = LoadSound("correct.wav");
+        soundWrong = LoadSound("wrong.wav");
+        soundNotify = LoadSound("notify.wav");
+        soundClick = LoadSound("click.wav");
+        soundAchievement = LoadSound("achievement.wav");
+        soundsLoaded = true;
+
+        Reset();
+    }
+
+    ~Game() {
+        if (soundsLoaded) {
+            if (soundCorrect.stream.buffer != NULL)     UnloadSound(soundCorrect);
+            if (soundWrong.stream.buffer != NULL)       UnloadSound(soundWrong);
+            if (soundNotify.stream.buffer != NULL)      UnloadSound(soundNotify);
+            if (soundClick.stream.buffer != NULL)       UnloadSound(soundClick);
+            if (soundAchievement.stream.buffer != NULL) UnloadSound(soundAchievement);
+            CloseAudioDevice();
+        }
+    }
+
+    void PlaySoundSafe(Sound& sound) {
+        if (soundsLoaded && sound.stream.buffer != NULL) {
+            PlaySound(sound);
+        }
+    }
 
     void Reset() {
         player.Reset();
@@ -221,9 +271,9 @@ public:
         feedbackGood = false;
         feedbackTitle.clear();
         bankrupt = false;
+        isExpertMode = false;
     }
 
-    // ----------------------------------------------------------------
     void Update() {
         float dt = GetFrameTime();
         if (bannerTimer > 0.0f) bannerTimer -= dt;
@@ -231,11 +281,19 @@ public:
 
         if (state == ST_MENU) {
             if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) StartRun();
+            if (IsKeyPressed(KEY_E) && saveData.expertUnlocked) {
+                isExpertMode = true;
+                StartRun();
+            }
             return;
         }
 
         if (state == ST_GAMEOVER) {
-            if (IsKeyPressed(KEY_R) || IsKeyPressed(KEY_ENTER)) StartRun();
+            if (IsKeyPressed(KEY_R) || IsKeyPressed(KEY_ENTER)) {
+                isExpertMode = false;
+                StartRun();
+            }
+            if (IsKeyPressed(KEY_ESCAPE)) state = ST_MENU;
             return;
         }
 
@@ -246,7 +304,6 @@ public:
             return;
         }
 
-        // ---- ST_PLAY ----
         timeLeft -= dt;
         if (timeLeft <= 0.0f) { timeLeft = 0.0f; OnTimeout(); return; }
 
@@ -255,10 +312,8 @@ public:
         if (IsKeyPressed(KEY_H) || IsKeyPressed(KEY_THREE)) UseHint();
     }
 
-    // ----------------------------------------------------------------
     void Draw() {
         ClearBackground(C_BG);
-
         if (state == ST_MENU) { DrawMenu(); return; }
 
         DrawHUD();
@@ -274,7 +329,6 @@ public:
     }
 
 private:
-    // ---------------- state ----------------
     Player        player;
     GameState     state = ST_MENU;
     int           round = 0;
@@ -284,9 +338,11 @@ private:
     int           pendingTime = 0;
     bool          hintShown = false;
     bool          bankrupt = false;
+    bool          isExpertMode = false;
     std::string   banner;
     float         bannerTimer = 0.0f;
     float         glitchTimer = 0.0f;
+    SaveData      saveData;
 
     bool                    feedbackGood = false;
     std::string             feedbackTitle;
@@ -297,17 +353,18 @@ private:
     std::vector<RandomEvent> events;
     std::mt19937           rng;
 
-    // ---------------- utils ----------------
+    // === ЗВУКИ ===
+    Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
+    bool  soundsLoaded = false;
+
     int RandInt(int lo, int hi) {
         std::uniform_int_distribution<int> d(lo, hi);
         return d(rng);
     }
     bool Chance(int percent) { return RandInt(1, 100) <= percent; }
 
-    // ---------------- data ----------------
     void LoadData() {
         challenges = {
-            // ---------- E-MAIL ----------
             { CH_EMAIL, "support@steam-help.ru",
               "Your Steam account has been locked!\nConfirm your identity here: http://steam-login.xyz/verify",
               true, "The domain 'steam-login.xyz' is not owned by Steam.",
@@ -338,52 +395,50 @@ private:
               false, "Real Google domain and no action requested.",
               "Legit: informational security notice." },
 
-              // ---------- CALLS ----------
-              { CH_CALL, "Unknown number",
-                "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.",
-                true, "Nobody legitimate ever needs your SMS code.",
-                "Vishing: SMS code = account takeover." },
+            { CH_CALL, "Unknown number",
+              "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.",
+              true, "Nobody legitimate ever needs your SMS code.",
+              "Vishing: SMS code = account takeover." },
 
-              { CH_CALL, "+1 (555) 019-22",
-                "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.",
-                true, "IT support never asks for your password.",
-                "Vishing: password harvesting under a fake pretext." },
+            { CH_CALL, "+1 (555) 019-22",
+              "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.",
+              true, "IT support never asks for your password.",
+              "Vishing: password harvesting under a fake pretext." },
 
-              { CH_CALL, "Courier service",
-                "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.",
-                false, "No money, no codes, no personal data requested.",
-                "Legit: plain delivery notification." },
+            { CH_CALL, "Courier service",
+              "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.",
+              false, "No money, no codes, no personal data requested.",
+              "Legit: plain delivery notification." },
 
-              { CH_CALL, "Family number (spoofed?)",
-                "Mom, it's me! I'm in trouble.\nSend 50,000 to this number right now, I'll explain later.",
-                true, "Urgency + money + 'don't tell anyone' = scam.",
-                "Vishing: 'relative in trouble' scheme, possibly AI voice." },
+            { CH_CALL, "Family number (spoofed?)",
+              "Mom, it's me! I'm in trouble.\nSend 50,000 to this number right now, I'll explain later.",
+              true, "Urgency + money + 'don't tell anyone' = scam.",
+              "Vishing: 'relative in trouble' scheme, possibly AI voice." },
 
-                // ---------- LINKS ----------
-                { CH_LINK, "Link found in a message",
-                  "http://google.com-safe-login.com/auth",
-                  true, "The real domain is 'com-safe-login.com', not google.com.",
-                  "Malicious: brand name placed in a subdomain trick." },
+            { CH_LINK, "Link found in a message",
+              "http://google.com-safe-login.com/auth",
+              true, "The real domain is 'com-safe-login.com', not google.com.",
+              "Malicious: brand name placed in a subdomain trick." },
 
-                { CH_LINK, "Link found in a message",
-                  "https://github.com/user/project",
-                  false, "HTTPS + the real github.com domain.",
-                  "Safe: legitimate well-known host." },
+            { CH_LINK, "Link found in a message",
+              "https://github.com/user/project",
+              false, "HTTPS + the real github.com domain.",
+              "Safe: legitimate well-known host." },
 
-                { CH_LINK, "Link found in a message",
-                  "http://vk-gift.ru/win",
-                  true, "Not the real VK domain, 'gift' bait, no HTTPS.",
-                  "Malicious: fake giveaway domain." },
+            { CH_LINK, "Link found in a message",
+              "http://vk-gift.ru/win",
+              true, "Not the real VK domain, 'gift' bait, no HTTPS.",
+              "Malicious: fake giveaway domain." },
 
-                { CH_LINK, "Link found in a message",
-                  "https://en.cppreference.com/w/cpp",
-                  false, "Official C++ documentation site.",
-                  "Safe: trusted educational resource." },
+            { CH_LINK, "Link found in a message",
+              "https://en.cppreference.com/w/cpp",
+              false, "Official C++ documentation site.",
+              "Safe: trusted educational resource." },
 
-                { CH_LINK, "Link found in a message",
-                  "http://192.168.13.77:8080/invoice.exe",
-                  true, "Raw IP + executable download = red flag.",
-                  "Malicious: direct malware payload." }
+            { CH_LINK, "Link found in a message",
+              "http://192.168.13.77:8080/invoice.exe",
+              true, "Raw IP + executable download = red flag.",
+              "Malicious: direct malware payload." }
         };
 
         events = {
@@ -395,7 +450,6 @@ private:
         };
     }
 
-    // ---------------- flow ----------------
     void StartRun() {
         Reset();
         state = ST_PLAY;
@@ -406,7 +460,6 @@ private:
         round++;
         hintShown = false;
 
-        // pick a challenge different from the previous one
         int idx = RandInt(0, (int)challenges.size() - 1);
         if (challenges.size() > 1) {
             while (idx == lastIndex) idx = RandInt(0, (int)challenges.size() - 1);
@@ -414,13 +467,15 @@ private:
         lastIndex = idx;
         cur = challenges[idx];
 
-        // random event fires BEFORE the timer is set, so time bonuses apply
         MaybeRandomEvent();
 
-        timeLimit = BASE_TIME + (float)pendingTime;
+        float baseTime = isExpertMode ? BASE_TIME * 0.6f : BASE_TIME;
+        timeLimit = baseTime + (float)pendingTime;
         if (timeLimit < 5.0f) timeLimit = 5.0f;
         pendingTime = 0;
         timeLeft = timeLimit;
+
+        if (isExpertMode) player.hints = 0;
 
         state = ST_PLAY;
     }
@@ -431,6 +486,7 @@ private:
         const RandomEvent& ev = events[RandInt(0, (int)events.size() - 1)];
         banner = "RANDOM EVENT: " + ev.name + "  -  " + ev.msg;
         bannerTimer = 3.0f;
+        PlaySoundSafe(soundNotify);
 
         if (ev.effect == "time") {
             pendingTime += ev.value;
@@ -456,6 +512,7 @@ private:
         }
         player.hints--;
         hintShown = true;
+        PlaySoundSafe(soundClick);
     }
 
     void Resolve(bool trusted) {
@@ -474,11 +531,14 @@ private:
         feedbackLines.clear();
         feedbackGood = good;
 
+        int penaltyMult = isExpertMode ? 2 : 1;
+
         if (good) {
+            PlaySoundSafe(soundCorrect);
+
             int baseMoney = (cur.type == CH_CALL) ? 250 : (cur.type == CH_EMAIL ? 200 : 150);
             int baseXP = (cur.type == CH_CALL) ? 15 : 10;
 
-            // time bonus for a fast answer
             float speed = timeLeft / timeLimit;
             int speedBonus = (speed > 0.6f) ? 100 : (speed > 0.3f ? 50 : 0);
 
@@ -505,13 +565,18 @@ private:
             }
         }
         else {
+            PlaySoundSafe(soundWrong);
+
             int penalty = timeout ? 250 : ((cur.type == CH_CALL) ? 400 : (cur.type == CH_EMAIL ? 300 : 350));
+            penalty *= penaltyMult;
             player.money = std::max(0, player.money - penalty);
+            player.integrity -= (timeout ? 15 : 25) * penaltyMult;
+            if (player.integrity < 0) player.integrity = 0;
             player.combo = 0;
             player.wrong++;
 
             feedbackTitle = timeout ? "TIME'S UP!" : "WRONG!";
-            feedbackLines.push_back(TextFormat("-$%d   combo reset", penalty));
+            feedbackLines.push_back(TextFormat("-$%d   -%d HP   combo reset", penalty, (timeout ? 15 : 25) * penaltyMult));
         }
 
         feedbackLines.push_back("");
@@ -525,14 +590,25 @@ private:
         player.multiplier = 1;
         hintShown = false;
 
-        if (player.money <= 0) bankrupt = true;
+        if (player.money <= 0 || player.integrity <= 0) bankrupt = true;
 
         state = ST_FEEDBACK;
     }
 
     void AdvanceAfterFeedback() {
-        if (bankrupt || round >= MAX_ROUNDS) state = ST_GAMEOVER;
-        else NextRound();
+        if (bankrupt || round >= MAX_ROUNDS) {
+            if (player.money > saveData.bestMoney) {
+                saveData.bestMoney = player.money;
+                saveData.bestRank = player.RankName();
+                if (!isExpertMode) saveData.expertUnlocked = true;
+                SaveGame(saveData);
+                PlaySoundSafe(soundAchievement);
+            }
+            state = ST_GAMEOVER;
+        }
+        else {
+            NextRound();
+        }
     }
 
     // ---------------- rendering ----------------
@@ -552,15 +628,25 @@ private:
         if (player.multiplier > 1)
             DrawText(TextFormat("SCORE x%d", player.multiplier), 640, 50, 18, C_GOOD);
 
-        // XP progress to the next rank
+        Rectangle hpBg = { 810.0f, 48.0f, 170.0f, 14.0f };
+        DrawRectangleRounded(hpBg, 0.5f, 6, C_PANEL2);
+        float hpPct = (float)player.integrity / (float)MAX_INTEGRITY;
+        Rectangle hpFill = hpBg;
+        hpFill.width = hpBg.width * hpPct;
+        if (hpFill.width > 2.0f) {
+            Color hpCol = hpPct > 0.5f ? C_GOOD : (hpPct > 0.25f ? C_WARN : C_HP);
+            DrawRectangleRounded(hpFill, 0.5f, 6, hpCol);
+        }
+        DrawTextRight(TextFormat("HP %d/%d", player.integrity, MAX_INTEGRITY), SCREEN_W - 20, 50, 14, C_HP);
+
         int prev = player.PrevRankThreshold();
         int next = player.NextRankThreshold();
         float p = (next > prev) ? (float)(player.xp - prev) / (float)(next - prev) : 1.0f;
         p = std::clamp(p, 0.0f, 1.0f);
-        Rectangle bar = { 810.0f, 52.0f, 170.0f, 14.0f };
-        DrawRectangleRounded(bar, 0.5f, 6, C_PANEL2);
+        Rectangle bar = { 810.0f, 66.0f, 170.0f, 8.0f };
+        DrawRectangleRounded(bar, 0.5f, 4, C_PANEL2);
         Rectangle fill = bar; fill.width = bar.width * p;
-        if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 6, C_WARN);
+        if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 4, C_WARN);
     }
 
     void DrawTimerBar() {
@@ -636,8 +722,9 @@ private:
     }
 
     void DrawFooter() {
-        DrawText("1 - trust   |   2 - block   |   H - hint   |   ENTER - continue   |   ESC - quit",
-            40, SCREEN_H - 40, 16, C_DIM);
+        std::string footer = "1 - trust   |   2 - block   |   H - hint   |   ENTER - continue   |   ESC - quit";
+        if (isExpertMode) footer += "   [EXPERT MODE]";
+        DrawText(footer.c_str(), 40, SCREEN_H - 40, 16, C_DIM);
     }
 
     void DrawGlitch() {
@@ -664,11 +751,11 @@ private:
             Color c = C_TEXT;
             if (line.rfind("+$", 0) == 0 || line.rfind("COMBO", 0) == 0 ||
                 line.rfind("LEVEL", 0) == 0 || line.rfind("NEW RANK", 0) == 0) c = C_GOOD;
-            if (line.rfind("-$", 0) == 0) c = C_BAD;
+            if (line.rfind("-$", 0) == 0 || line.rfind("-HP", 0) == 0) c = C_BAD;
             y = DrawWrappedText(line, (int)p.x + 40, y, (int)p.width - 80, 20, c);
         }
 
-        DrawTextCentered(bankrupt ? "PRESS ENTER  -  you are bankrupt"
+        DrawTextCentered(bankrupt ? "PRESS ENTER  -  SYSTEM COMPROMISED"
             : "PRESS ENTER TO CONTINUE",
             SCREEN_W / 2, (int)(p.y + p.height) - 40, 18, C_DIM);
     }
@@ -678,8 +765,10 @@ private:
         Rectangle p = { 180.0f, 110.0f, 640.0f, 480.0f };
         DrawPanel(p, C_PANEL, C_ACCENT);
 
-        DrawTextCentered(bankrupt ? "BANKRUPT" : "RUN COMPLETE",
-            SCREEN_W / 2, (int)p.y + 26, 40, bankrupt ? C_BAD : C_ACCENT);
+        const char* goTitle = bankrupt ? "SYSTEM COMPROMISED" : "RUN COMPLETE";
+        Color goColor = bankrupt ? C_BAD : C_ACCENT;
+        if (isExpertMode) goTitle = "EXPERT RUN COMPLETE";
+        DrawTextCentered(goTitle, SCREEN_W / 2, (int)p.y + 26, 40, goColor);
 
         int y = (int)p.y + 100;
         DrawText(TextFormat("Money:        $%d", player.money), (int)p.x + 60, y, 22, C_GOOD); y += 36;
@@ -698,21 +787,26 @@ private:
         else { verdict = "WEAK - the scammers won this time.";vc = C_BAD; }
         DrawTextCentered(verdict, SCREEN_W / 2, y, 20, vc);
 
-        DrawTextCentered("R / ENTER - play again      ESC - quit",
+        DrawTextCentered("R / ENTER - play again      ESC - menu",
             SCREEN_W / 2, (int)(p.y + p.height) - 40, 18, C_DIM);
     }
 
     void DrawMenu() {
-        DrawTextCentered("CYBER DEFENDER", SCREEN_W / 2, 110, 56, C_ACCENT);
-        DrawTextCentered("Can you spot the scam?", SCREEN_W / 2, 180, 24, C_DIM);
+        DrawTextCentered("CYBER DEFENDER", SCREEN_W / 2, 80, 56, C_ACCENT);
+        DrawTextCentered("Can you spot the scam?", SCREEN_W / 2, 145, 24, C_DIM);
 
-        Rectangle p = { 200.0f, 240.0f, 600.0f, 260.0f };
+        if (saveData.bestMoney > 0) {
+            DrawTextCentered(TextFormat("BEST: $%d  |  RANK: %s", saveData.bestMoney, saveData.bestRank.c_str()),
+                SCREEN_W / 2, 185, 18, C_WARN);
+        }
+
+        Rectangle p = { 200.0f, 210.0f, 600.0f, 260.0f };
         DrawPanel(p, C_PANEL, C_PANEL2);
 
         int y = (int)p.y + 26;
         y = DrawWrappedText("You get 10 rounds. Each round shows an e-mail, a phone call or a link.",
             (int)p.x + 30, y, (int)p.width - 60, 20, C_TEXT);
-        y = DrawWrappedText("Decide fast: TRUST it or BLOCK it. Wrong answers cost money.",
+        y = DrawWrappedText("Decide fast: TRUST it or BLOCK it. Wrong answers cost money AND integrity.",
             (int)p.x + 30, y + 6, (int)p.width - 60, 20, C_TEXT);
         y = DrawWrappedText("Use HINTS (H) when unsure - you only have 3.",
             (int)p.x + 30, y + 6, (int)p.width - 60, 20, C_ACCENT);
@@ -723,8 +817,17 @@ private:
 
         float pulse = 0.6f + 0.4f * (float)(0.5 + 0.5 * sin(GetTime() * 3.0));
         Color c = C_GOOD; c.a = (unsigned char)(255 * pulse);
-        DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 545, 28, c);
-        DrawTextCentered("ESC - quit", SCREEN_W / 2, 600, 16, C_DIM);
+        DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 510, 28, c);
+
+        if (saveData.expertUnlocked) {
+            Color ec = C_WARN; ec.a = (unsigned char)(255 * pulse);
+            DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 555, 22, ec);
+        }
+        else {
+            DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 555, 16, C_DIM);
+        }
+
+        DrawTextCentered("ESC - quit", SCREEN_W / 2, 610, 16, C_DIM);
     }
 };
 
@@ -734,7 +837,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.2.2 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
