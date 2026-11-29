@@ -1,12 +1,11 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.3
+ *  CYBER DEFENDER v1.4
  *  C++17 + raylib 4.x / 5.x
- *  NEW: +12 new threat scenarios (27 total)
- *       - Smishing (SMS phishing)
- *       - BEC (Business Email Compromise)
- *       - Tech support scam
- *       - Fake QR codes, drive-by downloads
- *       - Fake browser/OS updates
+ *  NEW: Tutorial mode for first-time players
+ *       - 3 slides (email, call, link)
+ *       - Red flags explained
+ *       - Bonus: 5 hints instead of 3
+ *       - Skippable with [S] key
  **********************************************************************/
 
 #include "raylib.h"
@@ -27,6 +26,7 @@ static const int   MAX_ROUNDS = 10;
 static const float BASE_TIME = 12.0f;
 static const int   START_MONEY = 1000;
 static const int   START_HINTS = 3;
+static const int   TUTORIAL_HINTS = 5;  // Бонус после туториала
 static const int   MAX_INTEGRITY = 100;
 static const int   EVENT_CHANCE = 35;
 
@@ -45,7 +45,7 @@ static const Color C_HP = { 255,  80,  80, 255 };
 //  DATA STRUCTURES
 // ====================================================================
 enum ChallengeType { CH_EMAIL = 0, CH_CALL = 1, CH_LINK = 2 };
-enum GameState { ST_MENU = 0, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER };
+enum GameState { ST_MENU = 0, ST_TUTORIAL, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER };
 
 struct Challenge {
     ChallengeType type = CH_EMAIL;
@@ -154,13 +154,14 @@ struct SaveData {
     int bestMoney = 0;
     std::string bestRank = "ROOKIE";
     bool expertUnlocked = false;
+    bool tutorialCompleted = false;  // НОВОЕ: флаг туториала
 };
 
 static SaveData LoadSave() {
     SaveData data;
     std::ifstream f("save.dat");
     if (f.is_open()) {
-        f >> data.bestMoney >> data.bestRank >> data.expertUnlocked;
+        f >> data.bestMoney >> data.bestRank >> data.expertUnlocked >> data.tutorialCompleted;
         f.close();
     }
     return data;
@@ -169,7 +170,10 @@ static SaveData LoadSave() {
 static void SaveGame(const SaveData& data) {
     std::ofstream f("save.dat");
     if (f.is_open()) {
-        f << data.bestMoney << "\n" << data.bestRank << "\n" << data.expertUnlocked << "\n";
+        f << data.bestMoney << "\n"
+            << data.bestRank << "\n"
+            << data.expertUnlocked << "\n"
+            << data.tutorialCompleted << "\n";
         f.close();
     }
 }
@@ -274,6 +278,7 @@ public:
         feedbackTitle.clear();
         bankrupt = false;
         isExpertMode = false;
+        tutorialSlide = 0;
     }
 
     void Update() {
@@ -282,10 +287,45 @@ public:
         if (glitchTimer > 0.0f) glitchTimer -= dt;
 
         if (state == ST_MENU) {
-            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) StartRun();
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+                // Если туториал не пройден — показать его
+                if (!saveData.tutorialCompleted) {
+                    state = ST_TUTORIAL;
+                    tutorialSlide = 0;
+                }
+                else {
+                    StartRun();
+                }
+            }
             if (IsKeyPressed(KEY_E) && saveData.expertUnlocked) {
                 isExpertMode = true;
                 StartRun();
+            }
+            return;
+        }
+
+        // === TUTORIAL ===
+        if (state == ST_TUTORIAL) {
+            if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+                tutorialSlide++;
+                PlaySoundSafe(soundClick);
+                if (tutorialSlide >= 3) {
+                    // Туториал завершён
+                    saveData.tutorialCompleted = true;
+                    SaveGame(saveData);
+                    player.hints = TUTORIAL_HINTS;  // Бонус: 5 подсказок
+                    state = ST_MENU;
+                }
+            }
+            if (IsKeyPressed(KEY_LEFT) && tutorialSlide > 0) {
+                tutorialSlide--;
+                PlaySoundSafe(soundClick);
+            }
+            if (IsKeyPressed(KEY_S)) {
+                // Пропустить туториал
+                saveData.tutorialCompleted = true;
+                SaveGame(saveData);
+                state = ST_MENU;
             }
             return;
         }
@@ -316,7 +356,9 @@ public:
 
     void Draw() {
         ClearBackground(C_BG);
+
         if (state == ST_MENU) { DrawMenu(); return; }
+        if (state == ST_TUTORIAL) { DrawTutorial(); return; }
 
         DrawHUD();
         DrawTimerBar();
@@ -345,6 +387,7 @@ private:
     float         bannerTimer = 0.0f;
     float         glitchTimer = 0.0f;
     SaveData      saveData;
+    int           tutorialSlide = 0;  // Текущий слайд туториала (0-2)
 
     bool                    feedbackGood = false;
     std::string             feedbackTitle;
@@ -365,7 +408,7 @@ private:
     bool Chance(int percent) { return RandInt(1, 100) <= percent; }
 
     // ====================================================================
-    //  БАЗА УГРОЗ: 27 сценариев (было 15, стало 27)
+    //  БАЗА УГРОЗ: 27 сценариев
     // ====================================================================
     void LoadData() {
         challenges = {
@@ -400,115 +443,112 @@ private:
               false, "Real Google domain and no action requested.",
               "Legit: informational security notice." },
 
-              // --- НОВЫЕ EMAIL ---
-              { CH_EMAIL, "ceo@yourcompany-internal.net",
-                "I am in a meeting right now.\nPlease buy $5000 in gift cards and send me the codes ASAP.",
-                true, "Real CEO would never ask for gift cards by email.",
-                "BEC (Business Email Compromise): spoofed executive email." },
+            { CH_EMAIL, "ceo@yourcompany-internal.net",
+              "I am in a meeting right now.\nPlease buy $5000 in gift cards and send me the codes ASAP.",
+              true, "Real CEO would never ask for gift cards by email.",
+              "BEC (Business Email Compromise): spoofed executive email." },
 
-              { CH_EMAIL, "hr@yourcompany.com",
-                "Please review the updated remote work policy.\nDocument attached as PDF.",
-                false, "Internal HR domain, expected HR communication.",
-                "Legit: routine HR announcement." },
+            { CH_EMAIL, "hr@yourcompany.com",
+              "Please review the updated remote work policy.\nDocument attached as PDF.",
+              false, "Internal HR domain, expected HR communication.",
+              "Legit: routine HR announcement." },
 
-              { CH_EMAIL, "invoices@amaz0n-orders.com",
-                "Your order #78231 was charged $1,299.\nIf this wasn't you, call our support: +1-800-555-0199",
-                true, "Domain 'amaz0n-orders.com' uses zero instead of 'o'.",
-                "Phishing: typosquatting of Amazon domain." },
+            { CH_EMAIL, "invoices@amaz0n-orders.com",
+              "Your order #78231 was charged $1,299.\nIf this wasn't you, call our support: +1-800-555-0199",
+              true, "Domain 'amaz0n-orders.com' uses zero instead of 'o'.",
+              "Phishing: typosquatting of Amazon domain." },
 
-              { CH_EMAIL, "security@linkedin.com",
-                "Someone viewed your profile 5 times today.\nSee who it was: https://linkedin.com/viewers",
-                false, "Real linkedin.com domain, no data requested.",
-                "Legit: standard LinkedIn notification." },
+            { CH_EMAIL, "security@linkedin.com",
+              "Someone viewed your profile 5 times today.\nSee who it was: https://linkedin.com/viewers",
+              false, "Real linkedin.com domain, no data requested.",
+              "Legit: standard LinkedIn notification." },
 
-                // ==================== CALL (7 штук) ====================
-                { CH_CALL, "Unknown number",
-                  "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.",
-                  true, "Nobody legitimate ever needs your SMS code.",
-                  "Vishing: SMS code = account takeover." },
+              // ==================== CALL (7 штук) ====================
+              { CH_CALL, "Unknown number",
+                "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.",
+                true, "Nobody legitimate ever needs your SMS code.",
+                "Vishing: SMS code = account takeover." },
 
-                { CH_CALL, "+1 (555) 019-22",
-                  "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.",
-                  true, "IT support never asks for your password.",
-                  "Vishing: password harvesting under a fake pretext." },
+              { CH_CALL, "+1 (555) 019-22",
+                "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.",
+                true, "IT support never asks for your password.",
+                "Vishing: password harvesting under a fake pretext." },
 
-                { CH_CALL, "Courier service",
-                  "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.",
-                  false, "No money, no codes, no personal data requested.",
-                  "Legit: plain delivery notification." },
+              { CH_CALL, "Courier service",
+                "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.",
+                false, "No money, no codes, no personal data requested.",
+                "Legit: plain delivery notification." },
 
-                { CH_CALL, "Family number (spoofed?)",
-                  "Mom, it's me! I'm in trouble.\nSend 50,000 to this number right now, I'll explain later.",
-                  true, "Urgency + money + 'don't tell anyone' = scam.",
-                  "Vishing: 'relative in trouble' scheme, possibly AI voice." },
+              { CH_CALL, "Family number (spoofed?)",
+                "Mom, it's me! I'm in trouble.\nSend 50,000 to this number right now, I'll explain later.",
+                true, "Urgency + money + 'don't tell anyone' = scam.",
+                "Vishing: 'relative in trouble' scheme, possibly AI voice." },
 
-                  // --- НОВЫЕ CALL ---
-                  { CH_CALL, "+1-800-MICROSOFT",
-                    "This is Microsoft Support. We detected a virus on your PC.\nPlease download AnyDesk so we can fix it remotely.",
-                    true, "Microsoft never calls users proactively.",
-                    "Tech support scam: remote access tool = full PC takeover." },
+              { CH_CALL, "+1-800-MICROSOFT",
+                "This is Microsoft Support. We detected a virus on your PC.\nPlease download AnyDesk so we can fix it remotely.",
+                true, "Microsoft never calls users proactively.",
+                "Tech support scam: remote access tool = full PC takeover." },
 
-                  { CH_CALL, "IRS Tax Department",
-                    "You owe $4,800 in unpaid taxes.\nPay immediately with a prepaid Visa card or we will freeze your accounts.",
-                    true, "IRS never demands payment by prepaid card.",
-                    "Government impersonation scam." },
+              { CH_CALL, "IRS Tax Department",
+                "You owe $4,800 in unpaid taxes.\nPay immediately with a prepaid Visa card or we will freeze your accounts.",
+                true, "IRS never demands payment by prepaid card.",
+                "Government impersonation scam." },
 
-                  { CH_CALL, "Your doctor's office",
-                    "Hello, this is Dr. Smith's clinic.\nYour prescription is ready. Please confirm your date of birth and insurance number.",
-                    false, "Clinics do verify patient identity by phone.",
-                    "Legit: routine medical call (verify by calling back)." },
+              { CH_CALL, "Your doctor's office",
+                "Hello, this is Dr. Smith's clinic.\nYour prescription is ready. Please confirm your date of birth and insurance number.",
+                false, "Clinics do verify patient identity by phone.",
+                "Legit: routine medical call (verify by calling back)." },
 
-                    // ==================== LINK (10 штук) ====================
-                    { CH_LINK, "Link found in a message",
-                      "http://google.com-safe-login.com/auth",
-                      true, "The real domain is 'com-safe-login.com', not google.com.",
-                      "Malicious: brand name placed in a subdomain trick." },
+                // ==================== LINK (10 штук) ====================
+                { CH_LINK, "Link found in a message",
+                  "http://google.com-safe-login.com/auth",
+                  true, "The real domain is 'com-safe-login.com', not google.com.",
+                  "Malicious: brand name placed in a subdomain trick." },
 
-                    { CH_LINK, "Link found in a message",
-                      "https://github.com/user/project",
-                      false, "HTTPS + the real github.com domain.",
-                      "Safe: legitimate well-known host." },
+                { CH_LINK, "Link found in a message",
+                  "https://github.com/user/project",
+                  false, "HTTPS + the real github.com domain.",
+                  "Safe: legitimate well-known host." },
 
-                    { CH_LINK, "Link found in a message",
-                      "http://vk-gift.ru/win",
-                      true, "Not the real VK domain, 'gift' bait, no HTTPS.",
-                      "Malicious: fake giveaway domain." },
+                { CH_LINK, "Link found in a message",
+                  "http://vk-gift.ru/win",
+                  true, "Not the real VK domain, 'gift' bait, no HTTPS.",
+                  "Malicious: fake giveaway domain." },
 
-                    { CH_LINK, "Link found in a message",
-                      "https://en.cppreference.com/w/cpp",
-                      false, "Official C++ documentation site.",
-                      "Safe: trusted educational resource." },
+                { CH_LINK, "Link found in a message",
+                  "https://en.cppreference.com/w/cpp",
+                  false, "Official C++ documentation site.",
+                  "Safe: trusted educational resource." },
 
-                    { CH_LINK, "Link found in a message",
-                      "http://192.168.13.77:8080/invoice.exe",
-                      true, "Raw IP + executable download = red flag.",
-                      "Malicious: direct malware payload." },
+                { CH_LINK, "Link found in a message",
+                  "http://192.168.13.77:8080/invoice.exe",
+                  true, "Raw IP + executable download = red flag.",
+                  "Malicious: direct malware payload." },
 
-                      // --- НОВЫЕ LINK ---
-                      { CH_LINK, "QR code on a parking meter",
-                        "https://pay-parking-city.info/scan?id=8821",
-                        true, "Real city parking uses official .gov domain.",
-                        "Quishing: fake QR code on physical object." },
+                { CH_LINK, "QR code on a parking meter",
+                  "https://pay-parking-city.info/scan?id=8821",
+                  true, "Real city parking uses official .gov domain.",
+                  "Quishing: fake QR code on physical object." },
 
-                      { CH_LINK, "Browser popup",
-                        "https://chrome-update-now.com/install",
-                        true, "Chrome updates only via the browser itself, not websites.",
-                        "Fake browser update: installs adware." },
+                { CH_LINK, "Browser popup",
+                  "https://chrome-update-now.com/install",
+                  true, "Chrome updates only via the browser itself, not websites.",
+                  "Fake browser update: installs adware." },
 
-                      { CH_LINK, "Link in a news article",
-                        "https://www.bbc.com/news/world-65432100",
-                        false, "Real bbc.com domain, HTTPS, expected news URL.",
-                        "Safe: legitimate news source." },
+                { CH_LINK, "Link in a news article",
+                  "https://www.bbc.com/news/world-65432100",
+                  false, "Real bbc.com domain, HTTPS, expected news URL.",
+                  "Safe: legitimate news source." },
 
-                      { CH_LINK, "SMS from 'DHL'",
-                        "http://dhl-parcel-fee.ru/pay?track=RU9921",
-                        true, "Real DHL uses dhl.com, not dhl-parcel-fee.ru.",
-                        "Smishing: SMS with malicious payment link." },
+                { CH_LINK, "SMS from 'DHL'",
+                  "http://dhl-parcel-fee.ru/pay?track=RU9921",
+                  true, "Real DHL uses dhl.com, not dhl-parcel-fee.ru.",
+                  "Smishing: SMS with malicious payment link." },
 
-                      { CH_LINK, "Link in a job posting",
-                        "https://drive.google.com/file/d/1AbC.../view",
-                        false, "Real Google Drive share link, HTTPS.",
-                        "Safe: standard file sharing (still verify the sender)." }
+                { CH_LINK, "Link in a job posting",
+                  "https://drive.google.com/file/d/1AbC.../view",
+                  false, "Real Google Drive share link, HTTPS.",
+                  "Safe: standard file sharing (still verify the sender)." }
         };
 
         events = {
@@ -518,6 +558,166 @@ private:
             { "FREE HINT",      "hint",        1, "+1 hint added!" },
             { "COMBO PAYOUT",   "money",     500, "+$500 bonus!" }
         };
+    }
+
+    // ====================================================================
+    //  TUTORIAL RENDERING
+    // ====================================================================
+    void DrawTutorial() {
+        // Фон
+        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, C_BG);
+
+        // Заголовок
+        DrawTextCentered("TUTORIAL - CYBER THREAT BASICS", SCREEN_W / 2, 30, 36, C_ACCENT);
+        DrawTextCentered(TextFormat("Slide %d of 3", tutorialSlide + 1), SCREEN_W / 2, 75, 20, C_DIM);
+
+        // Прогресс-бар слайдов
+        Rectangle progBg = { 100.0f, 105.0f, (float)SCREEN_W - 200.0f, 8.0f };
+        DrawRectangleRounded(progBg, 0.5f, 4, C_PANEL2);
+        Rectangle progFill = progBg;
+        progFill.width = progBg.width * ((float)(tutorialSlide + 1) / 3.0f);
+        DrawRectangleRounded(progFill, 0.5f, 4, C_ACCENT);
+
+        // Основной контент
+        Rectangle card = { 80.0f, 130.0f, (float)SCREEN_W - 160.0f, 450.0f };
+        DrawPanel(card, C_PANEL, C_PANEL2);
+
+        // Контент в зависимости от слайда
+        int contentX = (int)card.x + 30;
+        int contentY = (int)card.y + 30;
+
+        if (tutorialSlide == 0) {
+            // === СЛАЙД 1: EMAIL ===
+            DrawText("1. PHISHING EMAILS", contentX, contentY, 32, C_ACCENT);
+            contentY += 50;
+
+            DrawText("What to look for:", contentX, contentY, 22, C_WARN);
+            contentY += 35;
+
+            std::vector<std::string> flags = {
+                "Urgent language: 'ACT NOW!', 'Your account will be locked!'",
+                "Fake sender domain: bank-secure.ru instead of bank.com",
+                "Requests for passwords, PIN codes, or credit card data",
+                "Suspicious links: hover to see the real URL",
+                "Too good to be true: 'You won a prize!' without entering"
+            };
+            for (const auto& flag : flags) {
+                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, C_TEXT);
+                contentY += 28;
+            }
+
+            contentY += 20;
+            DrawText("Example of a phishing email:", contentX, contentY, 20, C_BAD);
+            contentY += 30;
+            DrawRectangle(contentX, contentY, (int)card.width - 60, 90, Color{ 40, 20, 20, 255 });
+            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, C_BAD);
+            DrawText("From: security@sber-bank-verify.ru", contentX + 15, contentY + 10, 16, C_DIM);
+            DrawText("Your card is BLOCKED! Enter PIN to unlock:", contentX + 15, contentY + 35, 18, C_TEXT);
+            DrawText("http://sberbank-secure.info/unlock", contentX + 15, contentY + 60, 16, C_BAD);
+
+        }
+        else if (tutorialSlide == 1) {
+            // === СЛАЙД 2: CALLS ===
+            DrawText("2. VISHING (PHONE SCAMS)", contentX, contentY, 32, C_WARN);
+            contentY += 50;
+
+            DrawText("What to look for:", contentX, contentY, 22, C_WARN);
+            contentY += 35;
+
+            std::vector<std::string> flags = {
+                "Caller asks for SMS codes or passwords",
+                "Pressure: 'Do it NOW or your account will be frozen'",
+                "Payment via gift cards, prepaid cards, or crypto",
+                "Spoofed numbers: looks like a real bank number",
+                "AI voice clones of relatives asking for money"
+            };
+            for (const auto& flag : flags) {
+                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, C_TEXT);
+                contentY += 28;
+            }
+
+            contentY += 20;
+            DrawText("Example of a scam call:", contentX, contentY, 20, C_BAD);
+            contentY += 30;
+            DrawRectangle(contentX, contentY, (int)card.width - 60, 90, Color{ 40, 20, 20, 255 });
+            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, C_BAD);
+            DrawText("Caller: 'This is Microsoft Support.'", contentX + 15, contentY + 10, 18, C_TEXT);
+            DrawText("'We found a virus on your PC.'", contentX + 15, contentY + 35, 18, C_TEXT);
+            DrawText("'Download AnyDesk so we can fix it remotely.'", contentX + 15, contentY + 60, 18, C_BAD);
+
+        }
+        else if (tutorialSlide == 2) {
+            // === СЛАЙД 3: LINKS ===
+            DrawText("3. MALICIOUS LINKS", contentX, contentY, 32, C_GOOD);
+            contentY += 50;
+
+            DrawText("What to look for:", contentX, contentY, 22, C_WARN);
+            contentY += 35;
+
+            std::vector<std::string> flags = {
+                "Typosquatting: amaz0n.com (zero instead of 'o')",
+                "Subdomain tricks: google.com.evil-site.ru",
+                "No HTTPS (http://) on sites asking for data",
+                "QR codes on physical objects (parking meters, posters)",
+                "Shortened URLs: bit.ly/xxx - can hide anything"
+            };
+            for (const auto& flag : flags) {
+                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, C_TEXT);
+                contentY += 28;
+            }
+
+            contentY += 20;
+            DrawText("Example of a malicious link:", contentX, contentY, 20, C_BAD);
+            contentY += 30;
+            DrawRectangle(contentX, contentY, (int)card.width - 60, 90, Color{ 40, 20, 20, 255 });
+            DrawRectangleLines(contentX, contentY, (int)card.width - 60, 90, C_BAD);
+            DrawText("Looks like: http://google.com-login.com/auth", contentX + 15, contentY + 10, 18, C_TEXT);
+            DrawText("Real domain: google.com-login.com (NOT google.com!)", contentX + 15, contentY + 40, 18, C_BAD);
+            DrawText("Always check the REAL domain after the last dot.", contentX + 15, contentY + 65, 16, C_WARN);
+        }
+
+        // Кнопки навигации
+        float btnY = 600.0f;
+        float btnH = 50.0f;
+        float btnW = 200.0f;
+
+        // Кнопка "Назад"
+        Rectangle btnPrev = { 100.0f, btnY, btnW, btnH };
+        bool prevEnabled = tutorialSlide > 0;
+        if (DrawButton(btnPrev, "PREV [LEFT]", C_DIM, prevEnabled, "")) {
+            if (tutorialSlide > 0) tutorialSlide--;
+        }
+
+        // Кнопка "Далее / Завершить"
+        Rectangle btnNext = { 350.0f, btnY, btnW, btnH };
+        std::string nextLabel = (tutorialSlide < 2) ? "NEXT [RIGHT]" : "FINISH [ENTER]";
+        if (DrawButton(btnNext, nextLabel, C_GOOD, true, "")) {
+            tutorialSlide++;
+            if (tutorialSlide >= 3) {
+                saveData.tutorialCompleted = true;
+                SaveGame(saveData);
+                player.hints = TUTORIAL_HINTS;
+                state = ST_MENU;
+            }
+        }
+
+        // Кнопка "Пропустить"
+        Rectangle btnSkip = { 600.0f, btnY, btnW, btnH };
+        if (DrawButton(btnSkip, "SKIP [S]", C_BAD, true, "")) {
+            saveData.tutorialCompleted = true;
+            SaveGame(saveData);
+            state = ST_MENU;
+        }
+
+        // Подсказка внизу
+        DrawTextCentered("LEFT/RIGHT to navigate  |  ENTER to continue  |  S to skip",
+            SCREEN_W / 2, 670, 16, C_DIM);
+
+        // Бонус-уведомление на последнем слайде
+        if (tutorialSlide == 2) {
+            DrawTextCentered("BONUS: You'll get 5 hints instead of 3!",
+                SCREEN_W / 2, 690, 18, C_WARN);
+        }
     }
 
     void StartRun() {
@@ -897,6 +1097,11 @@ private:
             DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 555, 16, C_DIM);
         }
 
+        // Показываем если туториал ещё не пройден
+        if (!saveData.tutorialCompleted) {
+            DrawTextCentered("[TUTORIAL will start on first play]", SCREEN_W / 2, 590, 16, C_WARN);
+        }
+
         DrawTextCentered("ESC - quit", SCREEN_W / 2, 610, 16, C_DIM);
     }
 };
@@ -907,7 +1112,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.3 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.4 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
