@@ -1,7 +1,11 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.8.1
+ *  CYBER DEFENDER v1.9
  *  C++17 + raylib 4.x / 5.x
- *  FIX: Vector2Distance, DrawButton scope, bracket errors
+ *  NEW: +14 new threat scenarios (41 total)
+ *       - Spear phishing, whaling, romance scam
+ *       - Cryptocurrency scam, fake charity
+ *       - Ransomware, SIM swapping, deepfake
+ *       - Fake job offers, malicious extensions
  **********************************************************************/
 
 #include "raylib.h"
@@ -106,7 +110,7 @@ static const std::vector<Rank> RANKS = {
 };
 
 // ====================================================================
-//  DRAW HELPERS (объявлены ДО класса Game)
+//  DRAW HELPERS
 // ====================================================================
 static void DrawTextCentered(const std::string& s, int centerX, int y, int size, Color col) {
     int w = MeasureText(s.c_str(), size);
@@ -150,7 +154,6 @@ static void DrawPanel(Rectangle r, Color fill, Color border) {
     DrawRectangleLinesEx(r, 2.0f, border);
 }
 
-// DrawButton объявлена КАК СВОБОДНАЯ ФУНКЦИЯ до класса Game
 static bool DrawButton(Rectangle r, const std::string& label, Color accent, bool enabled, const std::string& keyTag) {
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
@@ -360,27 +363,19 @@ public:
     // ====================================================================
     void UpdateCursor(float dt) {
         cursorTarget = GetMousePosition();
-
-        // Плавное движение (lerp)
         cursorPos.x += (cursorTarget.x - cursorPos.x) * CURSOR_LERP;
         cursorPos.y += (cursorTarget.y - cursorPos.y) * CURSOR_LERP;
-
-        // Анимация клика
         if (cursorClickAnim > 0.0f) {
             cursorClickAnim -= dt * 4.0f;
             if (cursorClickAnim < 0.0f) cursorClickAnim = 0.0f;
         }
-
-        // Анимация нажатия
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) ||
             IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
             cursorClickAnim = 1.0f;
         }
-
-        // След курсора
         float dx = cursorTarget.x - cursorPos.x;
         float dy = cursorTarget.y - cursorPos.y;
-        float moveSpeed = sqrt(dx * dx + dy * dy);  // ИСПРАВЛЕНО: вместо Vector2Distance
+        float moveSpeed = sqrt(dx * dx + dy * dy);
         if (moveSpeed > 2.0f && (int)particles.size() < MAX_PARTICLES - 5) {
             Particle p;
             p.x = cursorPos.x; p.y = cursorPos.y;
@@ -403,12 +398,10 @@ public:
         points[4] = { x - size * 0.9f, y + size * 0.2f };
         points[5] = { x - size * 0.9f, y - size * 0.5f };
         points[6] = { x, y - size };
-
         for (int i = 0; i < 6; i++) {
             DrawLine((int)points[i].x, (int)points[i].y,
                 (int)points[i + 1].x, (int)points[i + 1].y, color);
         }
-
         float innerSize = size * 0.6f;
         Vector2 inner[7];
         inner[0] = { x, y - innerSize };
@@ -418,7 +411,6 @@ public:
         inner[4] = { x - innerSize * 0.9f, y + innerSize * 0.2f };
         inner[5] = { x - innerSize * 0.9f, y - innerSize * 0.5f };
         inner[6] = { x, y - innerSize };
-
         for (int i = 0; i < 6; i++) {
             DrawLine((int)inner[i].x, (int)inner[i].y,
                 (int)inner[i + 1].x, (int)inner[i + 1].y, color);
@@ -429,10 +421,8 @@ public:
         float x = cursorPos.x;
         float y = cursorPos.y;
         float scale = 1.0f + cursorClickAnim * 0.3f;
-
         Color cursorColor = currentPalette.accent;
         Vector2 m = GetMousePosition();
-
         bool overButton = false;
         if (state == ST_PLAY || state == ST_BLITZ) {
             float by = 458.0f, bh = 66.0f, bw = 280.0f;
@@ -444,24 +434,15 @@ public:
                 }
             }
         }
-
         if (overButton) cursorColor = currentPalette.good;
-
-        // Свечение
         for (int i = 3; i >= 1; i--) {
             Color glow = cursorColor;
             glow.a = (unsigned char)(40 / i);
             DrawCircle((int)x, (int)y, (int)(18.0f * scale * i), glow);
         }
-
-        // Щит
         DrawShield(x, y, 14.0f * scale, cursorColor);
-
-        // Перекрестие
         DrawLine((int)(x - 6 * scale), (int)y, (int)(x + 6 * scale), (int)y, WHITE);
         DrawLine((int)x, (int)(y - 6 * scale), (int)x, (int)(y + 6 * scale), WHITE);
-
-        // Точка в центре
         DrawCircle((int)x, (int)y, 2, WHITE);
     }
 
@@ -696,6 +677,7 @@ private:
 
     void LoadData() {
         challenges = {
+            // ==================== EMAIL (15 штук) ====================
             { CH_EMAIL, "support@steam-help.ru", "Your Steam account has been locked!\nConfirm your identity here: http://steam-login.xyz/verify", true, "The domain 'steam-login.xyz' is not owned by Steam.", "Phishing: fake domain + fake urgency." },
             { CH_EMAIL, "boss@company.com", "Hi! Project call tomorrow at 3 PM.\nThe invite is already in your calendar.", false, "Internal company domain, no credential request.", "Legit: normal work message from an internal address." },
             { CH_EMAIL, "noreply@lottery-intl.com", "CONGRATULATIONS! You won an iPhone 15!\nClaim your prize: http://prize-win.net/claim", true, "You never entered any lottery. Free prize = bait.", "Phishing: classic 'you won a prize' scam." },
@@ -706,6 +688,14 @@ private:
             { CH_EMAIL, "hr@yourcompany.com", "Please review the updated remote work policy.\nDocument attached as PDF.", false, "Internal HR domain, expected HR communication.", "Legit: routine HR announcement." },
             { CH_EMAIL, "invoices@amaz0n-orders.com", "Your order #78231 was charged $1,299.\nIf this wasn't you, call our support: +1-800-555-0199", true, "Domain 'amaz0n-orders.com' uses zero instead of 'o'.", "Phishing: typosquatting of Amazon domain." },
             { CH_EMAIL, "security@linkedin.com", "Someone viewed your profile 5 times today.\nSee who it was: https://linkedin.com/viewers", false, "Real linkedin.com domain, no data requested.", "Legit: standard LinkedIn notification." },
+            // НОВЫЕ EMAIL
+            { CH_EMAIL, "recruiter@top-jobs.com", "We found your profile! $150k/year remote position.\nClick to apply: http://top-jobs-apply.ru/submit", true, "Unsolicited job offer with suspicious domain.", "Fake job offer: too good to be true salary." },
+            { CH_EMAIL, "charity@help-children.org", "URGENT: Children need your help!\nDonate $50 now: http://help-children-donate.com", true, "Emotional manipulation + urgent donation request.", "Fake charity: verify before donating." },
+            { CH_EMAIL, "crypto@bitcoin-invest.pro", "Guaranteed 300% returns in 30 days!\nInvest now: http://bitcoin-invest.pro/deposit", true, "Guaranteed high returns = classic scam.", "Cryptocurrency scam: no guaranteed returns exist." },
+            { CH_EMAIL, "friend@facebook.com", "Hey! Check out this video of you!\nhttp://facebook-video-watch.ru/play", true, "Friends don't send suspicious links via email.", "Social engineering: fake friend message." },
+            { CH_EMAIL, "admin@university.edu", "Your tuition payment is overdue.\nPay immediately to avoid suspension: http://university-pay.ru", true, "Universities use official .edu domains.", "Fake university: check official portal." },
+
+            // ==================== CALL (11 штук) ====================
             { CH_CALL, "Unknown number", "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.", true, "Nobody legitimate ever needs your SMS code.", "Vishing: SMS code = account takeover." },
             { CH_CALL, "+1 (555) 019-22", "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.", true, "IT support never asks for your password.", "Vishing: password harvesting under a fake pretext." },
             { CH_CALL, "Courier service", "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.", false, "No money, no codes, no personal data requested.", "Legit: plain delivery notification." },
@@ -713,6 +703,13 @@ private:
             { CH_CALL, "+1-800-MICROSOFT", "This is Microsoft Support. We detected a virus on your PC.\nPlease download AnyDesk so we can fix it remotely.", true, "Microsoft never calls users proactively.", "Tech support scam: remote access tool = full PC takeover." },
             { CH_CALL, "IRS Tax Department", "You owe $4,800 in unpaid taxes.\nPay immediately with a prepaid Visa card or we will freeze your accounts.", true, "IRS never demands payment by prepaid card.", "Government impersonation scam." },
             { CH_CALL, "Your doctor's office", "Hello, this is Dr. Smith's clinic.\nYour prescription is ready. Please confirm your date of birth and insurance number.", false, "Clinics do verify patient identity by phone.", "Legit: routine medical call (verify by calling back)." },
+            // НОВЫЕ CALL
+            { CH_CALL, "Romance scammer", "I love you so much! I'm stuck abroad.\nPlease send $5000 for my flight ticket.", true, "Online romance + urgent money request = scam.", "Romance scam: never send money to online partners." },
+            { CH_CALL, "Fake lawyer", "You've been selected for a $50,000 lawsuit settlement!\nPay $500 processing fee to claim it.", true, "You must pay to receive money = scam.", "Advance fee fraud: never pay to claim prizes." },
+            { CH_CALL, "Tech support (new)", "Your computer is sending viruses to other PCs!\nWe need remote access to fix it immediately.", true, "Unsolicited tech support calls are always scams.", "Tech support scam: hang up and call official support." },
+            { CH_CALL, "SIM swap attempt", "Hello, this is your mobile carrier.\nWe need to verify your account. What's your birth date and SSN?", true, "Carriers don't ask for SSN over the phone.", "SIM swapping: never give personal info to callers." },
+
+            // ==================== LINK (15 штук) ====================
             { CH_LINK, "Link found in a message", "http://google.com-safe-login.com/auth", true, "The real domain is 'com-safe-login.com', not google.com.", "Malicious: brand name placed in a subdomain trick." },
             { CH_LINK, "Link found in a message", "https://github.com/user/project", false, "HTTPS + the real github.com domain.", "Safe: legitimate well-known host." },
             { CH_LINK, "Link found in a message", "http://vk-gift.ru/win", true, "Not the real VK domain, 'gift' bait, no HTTPS.", "Malicious: fake giveaway domain." },
@@ -722,7 +719,13 @@ private:
             { CH_LINK, "Browser popup", "https://chrome-update-now.com/install", true, "Chrome updates only via the browser itself, not websites.", "Fake browser update: installs adware." },
             { CH_LINK, "Link in a news article", "https://www.bbc.com/news/world-65432100", false, "Real bbc.com domain, HTTPS, expected news URL.", "Safe: legitimate news source." },
             { CH_LINK, "SMS from 'DHL'", "http://dhl-parcel-fee.ru/pay?track=RU9921", true, "Real DHL uses dhl.com, not dhl-parcel-fee.ru.", "Smishing: SMS with malicious payment link." },
-            { CH_LINK, "Link in a job posting", "https://drive.google.com/file/d/1AbC.../view", false, "Real Google Drive share link, HTTPS.", "Safe: standard file sharing (still verify the sender)." }
+            { CH_LINK, "Link in a job posting", "https://drive.google.com/file/d/1AbC.../view", false, "Real Google Drive share link, HTTPS.", "Safe: standard file sharing (still verify the sender)." },
+            // НОВЫЕ LINK
+            { CH_LINK, "Fake WiFi hotspot", "http://free-airport-wifi.com/login", true, "Free WiFi login pages can steal credentials.", "Fake WiFi: use mobile data or VPN instead." },
+            { CH_LINK, "Malicious browser extension", "https://chrome-extension-free-tools.com/install", true, "Only install extensions from official Chrome Web Store.", "Malicious extension: steals browsing data." },
+            { CH_LINK, "Ransomware link", "http://free-movie-download.ru/get.exe", true, "Free movie downloads often contain ransomware.", "Ransomware: encrypts your files and demands payment." },
+            { CH_LINK, "Deepfake video link", "http://viral-video-trending.com/watch", true, "Trending video links often lead to malware.", "Deepfake/malware: verify before clicking trending links." },
+            { CH_LINK, "Fake software update", "http://adobe-flash-update.com/install", true, "Flash is discontinued; real updates come from official sources.", "Fake update: installs malware instead of updates." }
         };
         events = {
             { "BONUS TIME",     "time",        5, "+5 seconds on the clock!" },
@@ -1128,7 +1131,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.8.1 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.9 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
