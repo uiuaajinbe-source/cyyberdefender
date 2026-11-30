@@ -1,9 +1,10 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.5.1
+ *  CYBER DEFENDER v1.5.3
  *  C++17 + raylib 4.x / 5.x
- *  NEW: Perfect Games counter (0 mistakes run)
- *       - Saved to save.dat
- *       - Displayed in Menu & Game Over screen
+ *  NEW: Streak counter (consecutive correct answers)
+ *       - Displayed in HUD next to Combo
+ *       - Resets on mistake or timeout
+ *       - Glows gold when streak > 3
  **********************************************************************/
 
 #include "raylib.h"
@@ -182,7 +183,7 @@ struct SaveData {
     bool expertUnlocked = false;
     bool tutorialCompleted = false;
     int currentTheme = THEME_DARK;
-    int perfectGames = 0;  // НОВОЕ: счетчик идеальных игр
+    int perfectGames = 0;
 };
 
 static SaveData LoadSave() {
@@ -233,6 +234,7 @@ public:
     int multiplier = 1;
     int correct = 0;
     int wrong = 0;
+    int streak = 0; // НОВОЕ: текущая серия побед
 
     std::string RankName() const {
         std::string name = RANKS[0].name;
@@ -815,6 +817,7 @@ private:
 
         if (good) {
             PlaySoundSafe(soundCorrect);
+            player.streak++; // Увеличиваем серию
 
             int baseMoney = (cur.type == CH_CALL) ? 250 : (cur.type == CH_EMAIL ? 200 : 150);
             int baseXP = (cur.type == CH_CALL) ? 15 : 10;
@@ -846,6 +849,7 @@ private:
         }
         else {
             PlaySoundSafe(soundWrong);
+            player.streak = 0; // Сбрасываем серию при ошибке
 
             int penalty = timeout ? 250 : ((cur.type == CH_CALL) ? 400 : (cur.type == CH_EMAIL ? 300 : 350));
             penalty *= penaltyMult;
@@ -877,7 +881,6 @@ private:
 
     void AdvanceAfterFeedback() {
         if (bankrupt || round >= MAX_ROUNDS) {
-            // Проверка на Perfect Game (ноль ошибок)
             if (player.wrong == 0 && round == MAX_ROUNDS) {
                 saveData.perfectGames++;
                 PlaySoundSafe(soundAchievement);
@@ -905,12 +908,17 @@ private:
         DrawTextRight("RANK: " + player.RankName(), SCREEN_W - 20, 14, 22, currentPalette.warn);
 
         DrawText(TextFormat("XP %d   LVL %d", player.xp, player.level), 20, 50, 18, currentPalette.dim);
-        DrawText(TextFormat("HINTS: %d", player.hints), 300, 50, 18,
+
+        // Отображение серии побед (Streak)
+        Color streakColor = player.streak > 3 ? currentPalette.warn : currentPalette.dim;
+        DrawText(TextFormat("STREAK: %d", player.streak), 300, 50, 18, streakColor);
+
+        DrawText(TextFormat("HINTS: %d", player.hints), 420, 50, 18,
             player.hints > 0 ? currentPalette.accent : currentPalette.bad);
-        DrawText(TextFormat("COMBO: x%d", player.combo), 470, 50, 18,
+        DrawText(TextFormat("COMBO: x%d", player.combo), 570, 50, 18,
             player.combo > 0 ? currentPalette.warn : currentPalette.dim);
         if (player.multiplier > 1)
-            DrawText(TextFormat("SCORE x%d", player.multiplier), 640, 50, 18, currentPalette.good);
+            DrawText(TextFormat("SCORE x%d", player.multiplier), 720, 50, 18, currentPalette.good);
 
         Rectangle hpBg = { 810.0f, 48.0f, 170.0f, 14.0f };
         DrawRectangleRounded(hpBg, 0.5f, 6, currentPalette.panel2);
@@ -1060,7 +1068,6 @@ private:
         DrawText(TextFormat("Level:        %d", player.level), (int)p.x + 60, y, 22, currentPalette.text); y += 36;
         DrawText(TextFormat("Final rank:   %s", player.RankName().c_str()), (int)p.x + 60, y, 22, currentPalette.warn); y += 36;
 
-        // PERFECT GAME INDICATOR
         if (player.wrong == 0 && round == MAX_ROUNDS) {
             DrawText("PERFECT GAME! No mistakes!", (int)p.x + 60, y, 24, currentPalette.accent);
             y += 36;
@@ -1091,7 +1098,6 @@ private:
                 SCREEN_W / 2, 185, 18, currentPalette.warn);
         }
 
-        // PERFECT GAMES DISPLAY IN MENU
         if (saveData.perfectGames > 0) {
             DrawTextCentered(TextFormat("PERFECT GAMES: %d", saveData.perfectGames),
                 SCREEN_W / 2, 205, 18, currentPalette.accent);
@@ -1112,13 +1118,10 @@ private:
         DrawWrappedText("Ranks: ROOKIE > AMATEUR > EXPERT > MASTER > LEGEND",
             (int)p.x + 30, y + 6, (int)p.width - 60, 18, currentPalette.dim);
 
-        float pulse = 0.6f + 0.4f * (float)(0.5 + 0.5 * sin(GetTime() * 3.0));
-        Color c = currentPalette.good; c.a = (unsigned char)(255 * pulse);
-        DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 510, 28, c);
+        DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 510, 28, currentPalette.good);
 
         if (saveData.expertUnlocked) {
-            Color ec = currentPalette.warn; ec.a = (unsigned char)(255 * pulse);
-            DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 555, 22, ec);
+            DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 555, 22, currentPalette.warn);
         }
         else {
             DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 555, 16, currentPalette.dim);
@@ -1141,7 +1144,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5.1 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5.3 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
