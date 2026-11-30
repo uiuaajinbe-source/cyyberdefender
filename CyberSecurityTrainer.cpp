@@ -1,9 +1,10 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.5.4
+ *  CYBER DEFENDER v1.5.5
  *  C++17 + raylib 4.x / 5.x
- *  REFACTOR: Extracted UI palettes into ThemePalette struct
- *            - All drawing functions use currentPalette fields
- *            - Added GOLD theme as a bonus secret palette
+ *  NEW: Konami Code easter egg (↑↑↓↓←→←→BA)
+ *       - Grants +$2000 bonus
+ *       - Unlocks secret GOLD theme
+ *       - Shows celebration banner
  **********************************************************************/
 
 #include "raylib.h"
@@ -37,21 +38,12 @@ enum Theme {
     THEME_OCEAN,
     THEME_MATRIX,
     THEME_HALLOWEEN,
-    THEME_GOLD // Секретная тема
+    THEME_GOLD
 };
 
 struct ThemePalette {
     std::string name;
-    Color bg;       // Фон экрана
-    Color panel;    // Панели HUD и карточек
-    Color panel2;   // Вторичные панели, прогресс-бары
-    Color accent;   // Акцентный цвет (кнопки, заголовки)
-    Color good;     // Успех, деньги, HP > 50%
-    Color bad;      // Ошибка, угрозы, HP < 25%
-    Color warn;     // Предупреждения, комбо, HP 25-50%
-    Color text;     // Основной текст
-    Color dim;      // Второстепенный текст
-    Color hp;       // Цвет полоски здоровья
+    Color bg, panel, panel2, accent, good, bad, warn, text, dim, hp;
 };
 
 static const std::vector<ThemePalette> THEMES = {
@@ -204,6 +196,7 @@ struct SaveData {
     bool tutorialCompleted = false;
     int currentTheme = THEME_DARK;
     int perfectGames = 0;
+    bool konamiUnlocked = false;  // НОВОЕ: разблокирована ли пасхалка
 };
 
 static SaveData LoadSave() {
@@ -211,7 +204,7 @@ static SaveData LoadSave() {
     std::ifstream f("save.dat");
     if (f.is_open()) {
         f >> data.bestMoney >> data.bestRank >> data.expertUnlocked
-            >> data.tutorialCompleted >> data.currentTheme >> data.perfectGames;
+            >> data.tutorialCompleted >> data.currentTheme >> data.perfectGames >> data.konamiUnlocked;
         f.close();
     }
     return data;
@@ -225,7 +218,8 @@ static void SaveGame(const SaveData& data) {
             << data.expertUnlocked << "\n"
             << data.tutorialCompleted << "\n"
             << data.currentTheme << "\n"
-            << data.perfectGames << "\n";
+            << data.perfectGames << "\n"
+            << data.konamiUnlocked << "\n";
         f.close();
     }
 }
@@ -342,6 +336,7 @@ public:
         bankrupt = false;
         isExpertMode = false;
         tutorialSlide = 0;
+        konamiIndex = 0;  // Сброс счетчика Konami
     }
 
     void Update() {
@@ -350,6 +345,9 @@ public:
         if (glitchTimer > 0.0f) glitchTimer -= dt;
 
         if (state == ST_MENU) {
+            // Konami Code detection (только в меню)
+            CheckKonamiCode();
+
             if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
                 if (!saveData.tutorialCompleted) {
                     state = ST_TUTORIAL;
@@ -453,6 +451,7 @@ private:
     float         glitchTimer = 0.0f;
     SaveData      saveData;
     int           tutorialSlide = 0;
+    int           konamiIndex = 0;  // НОВОЕ: индекс последовательности Konami
 
     bool                    feedbackGood = false;
     std::string             feedbackTitle;
@@ -465,6 +464,60 @@ private:
 
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
+
+    // Konami Code: ↑↑↓↓←→←→BA
+    void CheckKonamiCode() {
+        if (IsKeyPressed(KEY_UP)) {
+            if (konamiIndex == 0 || konamiIndex == 1) konamiIndex++;
+            else konamiIndex = 0;
+        }
+        else if (IsKeyPressed(KEY_DOWN)) {
+            if (konamiIndex == 2 || konamiIndex == 3) konamiIndex++;
+            else konamiIndex = 0;
+        }
+        else if (IsKeyPressed(KEY_LEFT)) {
+            if (konamiIndex == 4 || konamiIndex == 6) konamiIndex++;
+            else konamiIndex = 0;
+        }
+        else if (IsKeyPressed(KEY_RIGHT)) {
+            if (konamiIndex == 5 || konamiIndex == 7) konamiIndex++;
+            else konamiIndex = 0;
+        }
+        else if (IsKeyPressed(KEY_B)) {
+            if (konamiIndex == 8) konamiIndex++;
+            else konamiIndex = 0;
+        }
+        else if (IsKeyPressed(KEY_A)) {
+            if (konamiIndex == 9) {
+                // Konami Code completed!
+                ActivateKonamiBonus();
+                konamiIndex = 0;
+            }
+            else konamiIndex = 0;
+        }
+    }
+
+    void ActivateKonamiBonus() {
+        if (!saveData.konamiUnlocked) {
+            saveData.konamiUnlocked = true;
+            player.money += 2000;
+            banner = "KONAMI CODE ACTIVATED! +$2000 & GOLD THEME UNLOCKED!";
+            bannerTimer = 5.0f;
+            SaveGame(saveData);
+            PlaySoundSafe(soundAchievement);
+
+            // Автоматически переключаем на GOLD тему
+            saveData.currentTheme = THEME_GOLD;
+            ApplyTheme(THEME_GOLD);
+        }
+        else {
+            // Уже разблокировано, просто даем деньги
+            player.money += 2000;
+            banner = "KONAMI CODE BONUS! +$2000";
+            bannerTimer = 3.0f;
+            PlaySoundSafe(soundAchievement);
+        }
+    }
 
     int RandInt(int lo, int hi) {
         std::uniform_int_distribution<int> d(lo, hi);
@@ -1153,7 +1206,12 @@ private:
         DrawTextCentered(TextFormat("THEME: %s [T to switch]", THEMES[saveData.currentTheme].name.c_str()),
             SCREEN_W / 2, 620, 18, currentPalette.accent);
 
-        DrawTextCentered("ESC - quit", SCREEN_W / 2, 650, 16, currentPalette.dim);
+        // Подсказка о Konami Code (только если разблокировано)
+        if (saveData.konamiUnlocked) {
+            DrawTextCentered("KONAMI CODE: UNLOCKED", SCREEN_W / 2, 640, 14, currentPalette.warn);
+        }
+
+        DrawTextCentered("ESC - quit", SCREEN_W / 2, 660, 16, currentPalette.dim);
     }
 };
 
@@ -1163,7 +1221,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5.4 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5.5 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
