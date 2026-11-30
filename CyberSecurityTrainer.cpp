@@ -1,7 +1,9 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.1
- *  C++17 + raylib 4.x / 5.x
- *  NEW: Beautiful menu with arrow navigation and animations
+ *  CYBER DEFENDER v2.3.1
+ *  C++17 + raylib 5.x compatible
+ *  FIX: frameCount for raylib 5.x, explicit casts, sqrtf
+ *  FEATURES: 60 scenarios, animated menu, achievements, shop,
+ *            matrix rain, custom cursor, procedural sound fallback
  **********************************************************************/
 
 #include "raylib.h"
@@ -32,6 +34,28 @@ static const float CURSOR_LERP = 0.25f;
 static const int   MATRIX_DROPS = 80;
 
 // ====================================================================
+//  PROGRAMMATIC SOUND GENERATION (raylib 5.x compatible)
+// ====================================================================
+static Wave GenerateBeepWave(float frequency, float duration, float volume = 0.3f) {
+    int sampleRate = 44100;
+    int samples = (int)(sampleRate * duration);
+    Wave wave = { 0 };
+    wave.frameCount = samples;      // raylib 5.x uses frameCount
+    wave.sampleRate = sampleRate;
+    wave.sampleSize = 16;
+    wave.channels = 1;
+    wave.data = MemAlloc(samples * 2);
+    short* samples16 = (short*)wave.data;
+    for (int i = 0; i < samples; i++) {
+        float t = (float)i / (float)sampleRate;
+        float envelope = 1.0f - (t / duration);
+        float value = sinf(2.0f * 3.14159f * frequency * t) * volume * envelope;
+        samples16[i] = (short)(value * 32767.0f);
+    }
+    return wave;
+}
+
+// ====================================================================
 //  PARTICLE SYSTEM
 // ====================================================================
 struct Particle {
@@ -53,7 +77,7 @@ struct Achievement {
 };
 
 // ====================================================================
-//  THEME SYSTEM & PALETTES
+//  THEME SYSTEM
 // ====================================================================
 enum Theme { THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALLOWEEN, THEME_GOLD };
 
@@ -286,17 +310,60 @@ public:
         rng.seed(std::random_device{}());
         saveData = LoadSave();
         ApplyTheme(saveData.currentTheme);
+
         InitAudioDevice();
+        SetMasterVolume(1.0f);
+
         soundCorrect = LoadSound("correct.wav");
         soundWrong = LoadSound("wrong.wav");
         soundNotify = LoadSound("notify.wav");
         soundClick = LoadSound("click.wav");
         soundAchievement = LoadSound("achievement.wav");
+
+        soundLoadStatus = "";
+
+        if (soundCorrect.stream.buffer == NULL) {
+            Wave w = GenerateBeepWave(880.0f, 0.15f, 0.4f);
+            soundCorrect = LoadSoundFromWave(w);
+            UnloadWave(w);
+            soundLoadStatus = "correct: GENERATED (880 Hz)";
+        }
+        else {
+            soundLoadStatus = "correct: OK (file)";
+        }
+
+        if (soundWrong.stream.buffer == NULL) {
+            Wave w = GenerateBeepWave(220.0f, 0.3f, 0.4f);
+            soundWrong = LoadSoundFromWave(w);
+            UnloadWave(w);
+            soundLoadStatus += " | wrong: GENERATED (220 Hz)";
+        }
+        else {
+            soundLoadStatus += " | wrong: OK (file)";
+        }
+
+        if (soundNotify.stream.buffer == NULL) {
+            Wave w = GenerateBeepWave(660.0f, 0.1f, 0.3f);
+            soundNotify = LoadSoundFromWave(w);
+            UnloadWave(w);
+        }
+        if (soundClick.stream.buffer == NULL) {
+            Wave w = GenerateBeepWave(1000.0f, 0.05f, 0.2f);
+            soundClick = LoadSoundFromWave(w);
+            UnloadWave(w);
+        }
+        if (soundAchievement.stream.buffer == NULL) {
+            Wave w = GenerateBeepWave(523.0f, 0.4f, 0.3f);
+            soundAchievement = LoadSoundFromWave(w);
+            UnloadWave(w);
+        }
+
         soundsLoaded = true;
         Reset();
         HideCursor();
         InitMatrixRain();
         InitAchievements();
+
         upgrades = {
             { "ANTIVIRUS", "Auto-blocks trojans", 500, saveData.upgradesOwned[0] },
             { "FIREWALL", "Saves 25 HP on mistake", 800, saveData.upgradesOwned[1] },
@@ -322,8 +389,12 @@ public:
         ShowCursor();
     }
 
-    void PlaySoundSafe(Sound& sound) {
-        if (soundsLoaded && sound.stream.buffer != NULL) PlaySound(sound);
+    void PlaySoundSafe(Sound& sound, const std::string& soundName = "") {
+        if (soundsLoaded && sound.stream.buffer != NULL) {
+            PlaySound(sound);
+            soundIndicatorTimer = 0.8f;
+            lastSoundPlayed = soundName;
+        }
     }
 
     void InitAchievements() {
@@ -350,7 +421,7 @@ public:
                 a.unlocked = true;
                 newAchievementText = "ACHIEVEMENT UNLOCKED: " + a.name;
                 achievementTimer = 4.0f;
-                PlaySoundSafe(soundAchievement);
+                PlaySoundSafe(soundAchievement, "achievement");
                 for (int i = 0; i < (int)achievements.size(); i++) {
                     if (i < (int)saveData.achievementsUnlocked.size()) {
                         saveData.achievementsUnlocked[i] = achievements[i].unlocked;
@@ -436,6 +507,8 @@ public:
         menuAnimTimer = 0.0f;
         menuPulse = 0.0f;
         menuButtonPressed = false;
+        soundIndicatorTimer = 0.0f;
+        lastSoundPlayed = "";
         if (saveData.upgradesOwned[6]) player.shieldActive = true;
         if (saveData.upgradesOwned[5]) player.hints++;
     }
@@ -446,8 +519,8 @@ public:
             p.x = x; p.y = y;
             float angle = (float)rand() / RAND_MAX * 2.0f * 3.14159f;
             float vel = speed * (0.5f + (float)rand() / RAND_MAX * 0.5f);
-            p.vx = cos(angle) * vel;
-            p.vy = sin(angle) * vel - 2.0f;
+            p.vx = cosf(angle) * vel;
+            p.vy = sinf(angle) * vel - 2.0f;
             p.life = 1.0f;
             p.maxLife = 0.8f + (float)rand() / RAND_MAX * 0.6f;
             p.size = 3.0f + (float)rand() / RAND_MAX * 4.0f;
@@ -515,7 +588,7 @@ public:
         }
         float dx = cursorTarget.x - cursorPos.x;
         float dy = cursorTarget.y - cursorPos.y;
-        float moveSpeed = sqrt(dx * dx + dy * dy);
+        float moveSpeed = sqrtf(dx * dx + dy * dy);  // sqrtf для float
         if (moveSpeed > 2.0f && (int)particles.size() < MAX_PARTICLES - 5) {
             Particle p;
             p.x = cursorPos.x; p.y = cursorPos.y;
@@ -586,17 +659,12 @@ public:
         DrawCircle((int)x, (int)y, 2, WHITE);
     }
 
-    // ====================================================================
-    //  ANIMATED MENU (НОВОЕ)
-    // ====================================================================
     void DrawAnimatedMenu() {
-        // Заголовок с эффектом
         float titlePulse = (float)(0.9 + 0.1 * sin(GetTime() * 2.0));
         int titleSize = (int)(56 * titlePulse);
         DrawTextCentered("CYBER DEFENDER", SCREEN_W / 2, 40, titleSize, currentPalette.accent);
         DrawTextCentered("Can you spot the scam?", SCREEN_W / 2, 105, 22, currentPalette.dim);
 
-        // Статистика
         int statY = 135;
         if (saveData.bestMoney > 0) {
             DrawTextCentered(TextFormat("BEST: $%d  |  RANK: %s", saveData.bestMoney, saveData.bestRank.c_str()),
@@ -621,7 +689,6 @@ public:
             statY += 20;
         }
 
-        // Пункты меню
         struct MenuItem {
             std::string label;
             std::string key;
@@ -654,25 +721,19 @@ public:
             int y = startY + i * (itemHeight + spacing);
             bool selected = (i == menuSelection);
 
-            // Пульсация выбранного пункта
             float pulse = 0.0f;
-            if (selected) {
-                pulse = (float)(0.5 + 0.5 * sin(GetTime() * 5.0));
-            }
+            if (selected) pulse = (float)(0.5 + 0.5 * sin(GetTime() * 5.0));
 
-            // Фон выбранного пункта с анимацией
             if (selected) {
                 Rectangle bg = { 200.0f, (float)y - 4, (float)SCREEN_W - 400, (float)itemHeight + 8 };
                 Color bgColor = currentPalette.panel;
                 bgColor.a = (unsigned char)(180 + pulse * 60);
                 DrawRectangleRounded(bg, 0.3f, 10, bgColor);
 
-                // Светящаяся рамка
                 Color glowColor = item.enabled ? item.color : currentPalette.dim;
                 glowColor.a = (unsigned char)(100 + pulse * 155);
                 DrawRectangleRoundedLines(bg, 0.3f, 10, 2.0f + pulse * 2.0f, glowColor);
 
-                // Боковые стрелки-указатели (движутся к центру)
                 float arrowOffset = 15.0f - pulse * 10.0f;
                 Color arrowColor = item.enabled ? item.color : currentPalette.dim;
                 arrowColor.a = (unsigned char)(150 + pulse * 105);
@@ -680,20 +741,12 @@ public:
                 DrawText("<", (int)(bg.x + bg.width - arrowOffset - 15), y + 10, 26, arrowColor);
             }
 
-            // Текст пункта
             int textSize = selected ? 22 : 18;
             Color textColor;
-            if (!item.enabled) {
-                textColor = currentPalette.dim;
-            }
-            else if (selected) {
-                textColor = WHITE;
-            }
-            else {
-                textColor = item.color;
-            }
+            if (!item.enabled) textColor = currentPalette.dim;
+            else if (selected) textColor = WHITE;
+            else textColor = item.color;
 
-            // Эффект свечения текста при выборе
             if (selected && item.enabled) {
                 Color textGlow = item.color;
                 textGlow.a = (unsigned char)(80 + pulse * 120);
@@ -701,14 +754,12 @@ public:
             }
             DrawTextCentered(item.label, SCREEN_W / 2, y + 10, textSize, textColor);
 
-            // Клавиша в скобках
             if (item.enabled) {
                 Color keyColor = selected ? item.color : currentPalette.dim;
                 DrawTextCentered("[" + item.key + "]", SCREEN_W / 2, y + 32, 12, keyColor);
             }
         }
 
-        // Подсказка внизу с пульсацией
         float hintPulse = (float)(0.7 + 0.3 * sin(GetTime() * 3.0));
         Color hintColor = currentPalette.dim;
         hintColor.a = (unsigned char)(255 * hintPulse);
@@ -721,6 +772,7 @@ public:
         if (glitchTimer > 0.0f) glitchTimer -= dt;
         if (achievementTimer > 0.0f) achievementTimer -= dt;
         if (menuAnimTimer > 0.0f) menuAnimTimer -= dt;
+        if (soundIndicatorTimer > 0.0f) soundIndicatorTimer -= dt;
         UpdateParticles();
         UpdateCardAnimation(dt);
         UpdateCursor(dt);
@@ -729,92 +781,57 @@ public:
         if (state == ST_MENU) {
             CheckKonamiCode();
 
-            // Навигация стрелками
             if (IsKeyPressed(KEY_UP)) {
                 menuSelection--;
                 if (menuSelection < 0) menuSelection = 7;
-                PlaySoundSafe(soundClick);
+                PlaySoundSafe(soundClick, "click");
                 menuAnimTimer = 0.3f;
             }
             if (IsKeyPressed(KEY_DOWN)) {
                 menuSelection++;
                 if (menuSelection > 7) menuSelection = 0;
-                PlaySoundSafe(soundClick);
+                PlaySoundSafe(soundClick, "click");
                 menuAnimTimer = 0.3f;
             }
 
-            // Выбор пункта
             if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
                 menuButtonPressed = true;
-                // Частицы при выборе
                 int itemY = 250 + menuSelection * 56;
                 SpawnParticles(SCREEN_W / 2.0f, (float)itemY, currentPalette.good, 25, 6.0f);
-                PlaySoundSafe(soundClick);
+                PlaySoundSafe(soundClick, "click");
 
                 switch (menuSelection) {
-                case 0: // START GAME
-                    if (!saveData.tutorialCompleted) { state = ST_TUTORIAL; tutorialSlide = 0; }
-                    else StartRun();
-                    break;
-                case 1: // BLITZ MODE
-                    StartBlitz();
-                    break;
-                case 2: // SHOP
-                    state = ST_SHOP;
-                    break;
-                case 3: // ACHIEVEMENTS
-                    state = ST_ACHIEVEMENTS;
-                    break;
-                case 4: // TUTORIAL
-                    state = ST_TUTORIAL;
-                    tutorialSlide = 0;
-                    break;
-                case 5: // EXPERT MODE
-                    if (saveData.expertUnlocked) {
-                        isExpertMode = true;
-                        StartRun();
-                    }
-                    break;
-                case 6: // THEME
-                    saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size();
-                    ApplyTheme(saveData.currentTheme);
-                    SaveGame(saveData);
-                    PlaySoundSafe(soundClick);
-                    break;
-                case 7: // QUIT
-                    CloseWindow();
-                    break;
+                case 0: if (!saveData.tutorialCompleted) { state = ST_TUTORIAL; tutorialSlide = 0; }
+                      else StartRun(); break;
+                case 1: StartBlitz(); break;
+                case 2: state = ST_SHOP; break;
+                case 3: state = ST_ACHIEVEMENTS; break;
+                case 4: state = ST_TUTORIAL; tutorialSlide = 0; break;
+                case 5: if (saveData.expertUnlocked) { isExpertMode = true; StartRun(); } break;
+                case 6: saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size(); ApplyTheme(saveData.currentTheme); SaveGame(saveData); PlaySoundSafe(soundClick, "click"); break;
+                case 7: CloseWindow(); break;
                 }
                 menuButtonPressed = false;
             }
 
-            // Прямые клавиши (для удобства)
             if (IsKeyPressed(KEY_B)) { menuSelection = 1; StartBlitz(); }
-            if (IsKeyPressed(KEY_S)) { menuSelection = 2; state = ST_SHOP; PlaySoundSafe(soundClick); }
-            if (IsKeyPressed(KEY_A)) { menuSelection = 3; state = ST_ACHIEVEMENTS; PlaySoundSafe(soundClick); }
-            if (IsKeyPressed(KEY_U)) { menuSelection = 4; state = ST_TUTORIAL; tutorialSlide = 0; PlaySoundSafe(soundClick); }
+            if (IsKeyPressed(KEY_S)) { menuSelection = 2; state = ST_SHOP; PlaySoundSafe(soundClick, "click"); }
+            if (IsKeyPressed(KEY_A)) { menuSelection = 3; state = ST_ACHIEVEMENTS; PlaySoundSafe(soundClick, "click"); }
+            if (IsKeyPressed(KEY_U)) { menuSelection = 4; state = ST_TUTORIAL; tutorialSlide = 0; PlaySoundSafe(soundClick, "click"); }
             if (IsKeyPressed(KEY_E) && saveData.expertUnlocked) { menuSelection = 5; isExpertMode = true; StartRun(); }
-            if (IsKeyPressed(KEY_T)) { menuSelection = 6; saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size(); ApplyTheme(saveData.currentTheme); SaveGame(saveData); PlaySoundSafe(soundClick); }
+            if (IsKeyPressed(KEY_T)) { menuSelection = 6; saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size(); ApplyTheme(saveData.currentTheme); SaveGame(saveData); PlaySoundSafe(soundClick, "click"); }
 
             return;
         }
 
         if (state == ST_ACHIEVEMENTS) {
-            if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_A) || IsKeyPressed(KEY_ENTER)) {
-                state = ST_MENU;
-                PlaySoundSafe(soundClick);
-            }
+            if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_A) || IsKeyPressed(KEY_ENTER)) { state = ST_MENU; PlaySoundSafe(soundClick, "click"); }
             return;
         }
 
         if (state == ST_SHOP) {
-            if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_M)) {
-                state = ST_MENU;
-                PlaySoundSafe(soundClick);
-            }
-            for (int i = 0; i < 9; i++) {
-                if (IsKeyPressed(KEY_ONE + i)) BuyUpgrade(i);
-            }
+            if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_M)) { state = ST_MENU; PlaySoundSafe(soundClick, "click"); }
+            for (int i = 0; i < 9; i++) if (IsKeyPressed(KEY_ONE + i)) BuyUpgrade(i);
             return;
         }
 
@@ -837,15 +854,10 @@ public:
         if (state == ST_TUTORIAL) {
             if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
                 tutorialSlide++;
-                PlaySoundSafe(soundClick);
-                if (tutorialSlide >= 3) {
-                    saveData.tutorialCompleted = true;
-                    SaveGame(saveData);
-                    player.hints = TUTORIAL_HINTS;
-                    state = ST_MENU;
-                }
+                PlaySoundSafe(soundClick, "click");
+                if (tutorialSlide >= 3) { saveData.tutorialCompleted = true; SaveGame(saveData); player.hints = TUTORIAL_HINTS; state = ST_MENU; }
             }
-            if (IsKeyPressed(KEY_LEFT) && tutorialSlide > 0) { tutorialSlide--; PlaySoundSafe(soundClick); }
+            if (IsKeyPressed(KEY_LEFT) && tutorialSlide > 0) { tutorialSlide--; PlaySoundSafe(soundClick, "click"); }
             if (IsKeyPressed(KEY_S)) { saveData.tutorialCompleted = true; SaveGame(saveData); state = ST_MENU; }
             if (IsKeyPressed(KEY_ESCAPE)) state = ST_MENU;
             return;
@@ -858,8 +870,7 @@ public:
         }
 
         if (state == ST_FEEDBACK) {
-            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-                AdvanceAfterFeedback();
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) AdvanceAfterFeedback();
             return;
         }
 
@@ -881,19 +892,19 @@ public:
         ClearBackground(currentPalette.bg);
         DrawMatrixRain();
 
-        if (state == ST_MENU) { DrawAnimatedMenu(); DrawCustomCursor(); return; }
+        if (state == ST_MENU) {
+            DrawAnimatedMenu();
+            DrawCustomCursor();
+            if (!soundLoadStatus.empty()) DrawText(soundLoadStatus.c_str(), 10, SCREEN_H - 20, 11, Color{ 100, 255, 100, 200 });
+            return;
+        }
         if (state == ST_TUTORIAL) { DrawTutorial(); DrawCustomCursor(); return; }
         if (state == ST_SHOP) { DrawShop(); DrawCustomCursor(); return; }
         if (state == ST_ACHIEVEMENTS) { DrawAchievements(); DrawCustomCursor(); return; }
         if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); DrawCustomCursor(); return; }
         if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); DrawCustomCursor(); return; }
 
-        DrawHUD();
-        DrawTimerBar();
-        DrawChallengeCard();
-        DrawButtons();
-        DrawBanner();
-        DrawFooter();
+        DrawHUD(); DrawTimerBar(); DrawChallengeCard(); DrawButtons(); DrawBanner(); DrawFooter();
 
         if (glitchTimer > 0.0f) DrawGlitch();
         if (state == ST_FEEDBACK) DrawFeedback();
@@ -905,6 +916,13 @@ public:
         if (achievementTimer > 0.0f && !newAchievementText.empty()) {
             DrawRectangle(0, 0, SCREEN_W, 60, Color{ 0, 0, 0, 200 });
             DrawTextCentered(newAchievementText, SCREEN_W / 2, 18, 24, Color{ 255, 215, 0, 255 });
+        }
+
+        if (soundIndicatorTimer > 0.0f && !lastSoundPlayed.empty()) {
+            float alpha = soundIndicatorTimer / 0.8f;
+            Color col = currentPalette.accent;
+            col.a = (unsigned char)(255 * alpha);
+            DrawText(("♪ " + lastSoundPlayed).c_str(), SCREEN_W - 110, 10, 16, col);
         }
     }
 
@@ -945,33 +963,27 @@ private:
     std::string newAchievementText = "";
     float achievementTimer = 0.0f;
 
-    // НОВОЕ: навигация меню
     int menuSelection = 0;
     float menuAnimTimer = 0.0f;
     float menuPulse = 0.0f;
     bool menuButtonPressed = false;
 
+    std::string soundLoadStatus = "";
+    float soundIndicatorTimer = 0.0f;
+    std::string lastSoundPlayed = "";
+
     void BuyUpgrade(int index) {
         if (index < 0 || index >= (int)upgrades.size()) return;
         Upgrade& upg = upgrades[index];
-        if (upg.owned) {
-            banner = "ALREADY OWNED!";
-            bannerTimer = 2.0f;
-            return;
-        }
-        if (player.money < upg.cost) {
-            banner = "NOT ENOUGH MONEY!";
-            bannerTimer = 2.0f;
-            PlaySoundSafe(soundWrong);
-            return;
-        }
+        if (upg.owned) { banner = "ALREADY OWNED!"; bannerTimer = 2.0f; return; }
+        if (player.money < upg.cost) { banner = "NOT ENOUGH MONEY!"; bannerTimer = 2.0f; PlaySoundSafe(soundWrong, "wrong"); return; }
         player.money -= upg.cost;
         upg.owned = true;
         saveData.upgradesOwned[index] = true;
         SaveGame(saveData);
         banner = "PURCHASED: " + upg.name + "!";
         bannerTimer = 3.0f;
-        PlaySoundSafe(soundAchievement);
+        PlaySoundSafe(soundAchievement, "achievement");
         SpawnParticles(500.0f, 300.0f, currentPalette.good, 30, 6.0f);
         CheckAchievements();
     }
@@ -995,20 +1007,17 @@ private:
             banner = "KONAMI CODE ACTIVATED! +$2000 & GOLD THEME UNLOCKED!";
             bannerTimer = 5.0f;
             SaveGame(saveData);
-            PlaySoundSafe(soundAchievement);
+            PlaySoundSafe(soundAchievement, "achievement");
             saveData.currentTheme = THEME_GOLD;
             ApplyTheme(THEME_GOLD);
-            for (int i = 0; i < 5; i++) {
-                SpawnParticles((float)(200 + i * 150), (float)(200 + (i % 2) * 100),
-                    Color{ 255, 215, 0, 255 }, 40, 8.0f);
-            }
+            for (int i = 0; i < 5; i++) SpawnParticles((float)(200 + i * 150), (float)(200 + (i % 2) * 100), Color{ 255, 215, 0, 255 }, 40, 8.0f);
             CheckAchievements();
         }
         else {
             player.money += 2000;
             banner = "KONAMI CODE BONUS! +$2000";
             bannerTimer = 3.0f;
-            PlaySoundSafe(soundAchievement);
+            PlaySoundSafe(soundAchievement, "achievement");
         }
     }
 
@@ -1036,10 +1045,8 @@ private:
         if (blitzScore > saveData.blitzHighScore) {
             saveData.blitzHighScore = blitzScore;
             SaveGame(saveData);
-            PlaySoundSafe(soundAchievement);
-            for (int i = 0; i < 3; i++) {
-                SpawnParticles((float)(300 + i * 200), 350.0f, currentPalette.warn, 50, 7.0f);
-            }
+            PlaySoundSafe(soundAchievement, "achievement");
+            for (int i = 0; i < 3; i++) SpawnParticles((float)(300 + i * 200), 350.0f, currentPalette.warn, 50, 7.0f);
         }
         CheckAchievements();
         state = ST_BLITZ_RESULT;
@@ -1048,16 +1055,14 @@ private:
     void ResolveBlitz(bool trusted) {
         bool good = (trusted && !cur.malicious) || (!trusted && cur.malicious);
         if (good) {
-            PlaySoundSafe(soundCorrect);
+            PlaySoundSafe(soundCorrect, "correct");
             blitzScore++;
             player.streak++;
             SpawnParticles(500.0f, 300.0f, currentPalette.good, 20, 4.0f);
-            if (player.streak > 0 && player.streak % 5 == 0) {
-                SpawnParticles(500.0f, 300.0f, currentPalette.warn, 40, 6.0f);
-            }
+            if (player.streak > 0 && player.streak % 5 == 0) SpawnParticles(500.0f, 300.0f, currentPalette.warn, 40, 6.0f);
         }
         else {
-            PlaySoundSafe(soundWrong);
+            PlaySoundSafe(soundWrong, "wrong");
             player.streak = 0;
         }
         NextBlitzEvent();
@@ -1068,6 +1073,7 @@ private:
 
     void LoadData() {
         challenges = {
+            // ==================== EMAIL (20 штук) ====================
             { CH_EMAIL, "support@steam-help.ru", "Your Steam account has been locked!\nConfirm your identity here: http://steam-login.xyz/verify", true, "The domain 'steam-login.xyz' is not owned by Steam.", "Phishing: fake domain + fake urgency." },
             { CH_EMAIL, "boss@company.com", "Hi! Project call tomorrow at 3 PM.\nThe invite is already in your calendar.", false, "Internal company domain, no credential request.", "Legit: normal work message from an internal address." },
             { CH_EMAIL, "noreply@lottery-intl.com", "CONGRATULATIONS! You won an iPhone 15!\nClaim your prize: http://prize-win.net/claim", true, "You never entered any lottery. Free prize = bait.", "Phishing: classic 'you won a prize' scam." },
@@ -1083,6 +1089,13 @@ private:
             { CH_EMAIL, "crypto@bitcoin-invest.pro", "Guaranteed 300% returns in 30 days!\nInvest now: http://bitcoin-invest.pro/deposit", true, "Guaranteed high returns = classic scam.", "Cryptocurrency scam: no guaranteed returns exist." },
             { CH_EMAIL, "friend@facebook.com", "Hey! Check out this video of you!\nhttp://facebook-video-watch.ru/play", true, "Friends don't send suspicious links via email.", "Social engineering: fake friend message." },
             { CH_EMAIL, "admin@university.edu", "Your tuition payment is overdue.\nPay immediately to avoid suspension: http://university-pay.ru", true, "Universities use official .edu domains.", "Fake university: check official portal." },
+            { CH_EMAIL, "it-support@yourcompany.com", "Hi, your password expires today.\nPlease verify your credentials: http://company-login.ru/verify", true, "IT never asks for passwords via email links.", "Spear phishing: fake IT department." },
+            { CH_EMAIL, "legal@court-notice.ru", "You have been summoned to court.\nDownload the documents: http://court-docs.ru/case123", true, "Courts don't send summonses by email.", "Fake legal notice: scare tactic." },
+            { CH_EMAIL, "noreply@netflix-billing.com", "Your Netflix subscription payment failed.\nUpdate your card: http://netflix-update.ru/pay", true, "Domain is not netflix.com.", "Fake subscription renewal: credential theft." },
+            { CH_EMAIL, "delivery@fedex-tracking.net", "Your package couldn't be delivered.\nPay the $2.99 fee: http://fedex-fee.ru/pay", true, "FedEx uses fedex.com, not fedex-tracking.net.", "Fake delivery fee scam." },
+            { CH_EMAIL, "security@paypal-verify.com", "Unusual activity on your PayPal account.\nConfirm your identity: http://paypal-confirm.ru/verify", true, "PayPal uses paypal.com only.", "Fake PayPal security alert." },
+
+            // ==================== CALL (20 штук) ====================
             { CH_CALL, "Unknown number", "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.", true, "Nobody legitimate ever needs your SMS code.", "Vishing: SMS code = account takeover." },
             { CH_CALL, "+1 (555) 019-22", "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.", true, "IT support never asks for your password.", "Vishing: password harvesting under a fake pretext." },
             { CH_CALL, "Courier service", "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.", false, "No money, no codes, no personal data requested.", "Legit: plain delivery notification." },
@@ -1094,6 +1107,17 @@ private:
             { CH_CALL, "Fake lawyer", "You've been selected for a $50,000 lawsuit settlement!\nPay $500 processing fee to claim it.", true, "You must pay to receive money = scam.", "Advance fee fraud: never pay to claim prizes." },
             { CH_CALL, "Tech support (new)", "Your computer is sending viruses to other PCs!\nWe need remote access to fix it immediately.", true, "Unsolicited tech support calls are always scams.", "Tech support scam: hang up and call official support." },
             { CH_CALL, "SIM swap attempt", "Hello, this is your mobile carrier.\nWe need to verify your account. What's your birth date and SSN?", true, "Carriers don't ask for SSN over the phone.", "SIM swapping: never give personal info to callers." },
+            { CH_CALL, "Bank callback (spoofed)", "Hello, this is your bank calling back as requested.\nTo verify it's you, please read the 6-digit code from your SMS.", true, "Banks never ask for SMS codes even on callbacks.", "Vishing: fake callback to steal 2FA code." },
+            { CH_CALL, "AI voice clone", "Hey, it's your brother. I lost my phone and wallet.\nCan you send $200 to this number? I'll pay you back tomorrow.", true, "Verify by calling the real number back.", "AI voice cloning scam: deepfake audio." },
+            { CH_CALL, "Debt collector", "This is a legal notice. You owe $3,500 in unpaid bills.\nPay now via wire transfer or we will send police.", true, "Real debt collectors don't threaten police.", "Fake debt collector: intimidation scam." },
+            { CH_CALL, "Survey scam", "Congratulations! You've been selected for a paid survey.\nJust provide your credit card for the $5 participation fee.", true, "Paid surveys never ask for credit cards.", "Survey scam: card data theft." },
+            { CH_CALL, "Prize notification", "You've won a $10,000 shopping spree!\nTo claim, pay the $50 shipping fee first.", true, "You can't win a prize you didn't enter.", "Fake prize notification scam." },
+            { CH_CALL, "Insurance renewal", "Your car insurance expires today.\nPlease provide your card number to renew over the phone.", true, "Insurance companies don't take cards over unsolicited calls.", "Fake insurance renewal scam." },
+            { CH_CALL, "Utility company", "Your electricity will be shut off in 2 hours unless you pay now.\nWe accept prepaid cards only.", true, "Utility companies don't demand prepaid cards.", "Fake utility shut-off threat." },
+            { CH_CALL, "Hotel reservation", "We're calling to confirm your hotel booking.\nPlease verify your credit card details.", false, "Hotels do sometimes call to verify bookings.", "Legit: verify by calling hotel back directly." },
+            { CH_CALL, "School nurse", "Hello, this is the school nurse. Your child has a fever.\nPlease come pick them up.", false, "Schools do call parents about sick children.", "Legit: verify by calling school office." },
+
+            // ==================== LINK (20 штук) ====================
             { CH_LINK, "Link found in a message", "http://google.com-safe-login.com/auth", true, "The real domain is 'com-safe-login.com', not google.com.", "Malicious: brand name placed in a subdomain trick." },
             { CH_LINK, "Link found in a message", "https://github.com/user/project", false, "HTTPS + the real github.com domain.", "Safe: legitimate well-known host." },
             { CH_LINK, "Link found in a message", "http://vk-gift.ru/win", true, "Not the real VK domain, 'gift' bait, no HTTPS.", "Malicious: fake giveaway domain." },
@@ -1108,7 +1132,12 @@ private:
             { CH_LINK, "Malicious browser extension", "https://chrome-extension-free-tools.com/install", true, "Only install extensions from official Chrome Web Store.", "Malicious extension: steals browsing data." },
             { CH_LINK, "Ransomware link", "http://free-movie-download.ru/get.exe", true, "Free movie downloads often contain ransomware.", "Ransomware: encrypts your files and demands payment." },
             { CH_LINK, "Deepfake video link", "http://viral-video-trending.com/watch", true, "Trending video links often lead to malware.", "Deepfake/malware: verify before clicking trending links." },
-            { CH_LINK, "Fake software update", "http://adobe-flash-update.com/install", true, "Flash is discontinued; real updates come from official sources.", "Fake update: installs malware instead of updates." }
+            { CH_LINK, "Fake software update", "http://adobe-flash-update.com/install", true, "Flash is discontinued; real updates come from official sources.", "Fake update: installs malware instead of updates." },
+            { CH_LINK, "Shortened URL in DM", "https://bit.ly/3xYz9Qw", true, "Shortened URLs hide the real destination.", "Suspicious: never click shortened links from strangers." },
+            { CH_LINK, "Fake login page", "http://facebook-login-secure.com/auth", true, "Facebook uses facebook.com only.", "Fake login page: credential harvesting." },
+            { CH_LINK, "Fake CAPTCHA", "http://verify-human-now.com/captcha", true, "CAPTCHAs are served by the site itself, not external pages.", "Fake CAPTCHA: installs malware." },
+            { CH_LINK, "Event ticket link", "http://tickets-concert-sale.ru/buy", true, "Real ticket vendors use official domains.", "Fake ticket scam: pay and get nothing." },
+            { CH_LINK, "Coupon code link", "http://amazon-coupons-2024.com/deal", true, "Amazon coupons are on amazon.com only.", "Fake coupon: phishing site." }
         };
         events = {
             { "BONUS TIME",     "time",        5, "+5 seconds on the clock!" },
@@ -1268,7 +1297,7 @@ private:
         const RandomEvent& ev = events[RandInt(0, (int)events.size() - 1)];
         banner = "RANDOM EVENT: " + ev.name + "  -  " + ev.msg;
         bannerTimer = 3.0f;
-        PlaySoundSafe(soundNotify);
+        PlaySoundSafe(soundNotify, "notify");
         if (ev.effect == "time") { pendingTime += ev.value; if (ev.value < 0) glitchTimer = 0.6f; }
         else if (ev.effect == "multiplier") player.multiplier = ev.value;
         else if (ev.effect == "hint") player.hints += ev.value;
@@ -1278,7 +1307,7 @@ private:
     void UseHint() {
         if (hintShown) return;
         if (player.hints <= 0) { banner = "NO HINTS LEFT!"; bannerTimer = 1.5f; return; }
-        player.hints--; hintShown = true; PlaySoundSafe(soundClick);
+        player.hints--; hintShown = true; PlaySoundSafe(soundClick, "click");
     }
 
     void Resolve(bool trusted) {
@@ -1298,7 +1327,7 @@ private:
         if (responseTime < player.fastestResponse) player.fastestResponse = (int)responseTime;
 
         if (good) {
-            PlaySoundSafe(soundCorrect);
+            PlaySoundSafe(soundCorrect, "correct");
             player.streak++;
             player.consecutiveCorrect++;
             if (player.consecutiveCorrect > player.maxConsecutiveCorrect) {
@@ -1346,7 +1375,7 @@ private:
                 player.shieldActive = false;
                 banner = "SHIELD ABSORBED THE HIT!";
                 bannerTimer = 2.0f;
-                PlaySoundSafe(soundAchievement);
+                PlaySoundSafe(soundAchievement, "achievement");
                 SpawnParticles(500.0f, 300.0f, currentPalette.accent, 40, 7.0f);
                 state = ST_FEEDBACK;
                 feedbackTitle = "SHIELD ACTIVATED!";
@@ -1357,7 +1386,7 @@ private:
                 player.consecutiveCorrect = 0;
                 return;
             }
-            PlaySoundSafe(soundWrong);
+            PlaySoundSafe(soundWrong, "wrong");
             player.streak = 0;
             player.consecutiveCorrect = 0;
             int penalty = timeout ? 250 : ((cur.type == CH_CALL) ? 400 : (cur.type == CH_EMAIL ? 300 : 350));
@@ -1384,7 +1413,7 @@ private:
         if (bankrupt || round >= MAX_ROUNDS) {
             if (player.wrong == 0 && round == MAX_ROUNDS) {
                 saveData.perfectGames++;
-                PlaySoundSafe(soundAchievement);
+                PlaySoundSafe(soundAchievement, "achievement");
                 for (int i = 0; i < 5; i++) {
                     SpawnParticles((float)(150 + i * 170), (float)(200 + (i % 2) * 150), currentPalette.accent, 40, 8.0f);
                 }
@@ -1600,7 +1629,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.1 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.3.1 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
