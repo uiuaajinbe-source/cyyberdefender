@@ -1,10 +1,11 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.5.5
+ *  CYBER DEFENDER v1.6
  *  C++17 + raylib 4.x / 5.x
- *  NEW: Konami Code easter egg (↑↑↓↓←→←→BA)
- *       - Grants +$2000 bonus
- *       - Unlocks secret GOLD theme
- *       - Shows celebration banner
+ *  NEW: Blitz Mode (60 seconds, max correct answers)
+ *       - No per-event timer
+ *       - Global 60-second timer
+ *       - Score = correct answers count
+ *       - High score saved to save.dat
  **********************************************************************/
 
 #include "raylib.h"
@@ -28,6 +29,7 @@ static const int   START_HINTS = 3;
 static const int   TUTORIAL_HINTS = 5;
 static const int   MAX_INTEGRITY = 100;
 static const int   EVENT_CHANCE = 35;
+static const float BLITZ_TIME = 60.0f;  // НОВОЕ: время блица
 
 // ====================================================================
 //  THEME SYSTEM & PALETTES
@@ -84,7 +86,7 @@ static ThemePalette currentPalette = THEMES[THEME_DARK];
 //  DATA STRUCTURES
 // ====================================================================
 enum ChallengeType { CH_EMAIL = 0, CH_CALL = 1, CH_LINK = 2 };
-enum GameState { ST_MENU = 0, ST_TUTORIAL, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER };
+enum GameState { ST_MENU = 0, ST_TUTORIAL, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER, ST_BLITZ, ST_BLITZ_RESULT };
 
 struct Challenge {
     ChallengeType type = CH_EMAIL;
@@ -196,7 +198,8 @@ struct SaveData {
     bool tutorialCompleted = false;
     int currentTheme = THEME_DARK;
     int perfectGames = 0;
-    bool konamiUnlocked = false;  // НОВОЕ: разблокирована ли пасхалка
+    bool konamiUnlocked = false;
+    int blitzHighScore = 0;  // НОВОЕ: рекорд блица
 };
 
 static SaveData LoadSave() {
@@ -204,7 +207,8 @@ static SaveData LoadSave() {
     std::ifstream f("save.dat");
     if (f.is_open()) {
         f >> data.bestMoney >> data.bestRank >> data.expertUnlocked
-            >> data.tutorialCompleted >> data.currentTheme >> data.perfectGames >> data.konamiUnlocked;
+            >> data.tutorialCompleted >> data.currentTheme >> data.perfectGames
+            >> data.konamiUnlocked >> data.blitzHighScore;
         f.close();
     }
     return data;
@@ -219,7 +223,8 @@ static void SaveGame(const SaveData& data) {
             << data.tutorialCompleted << "\n"
             << data.currentTheme << "\n"
             << data.perfectGames << "\n"
-            << data.konamiUnlocked << "\n";
+            << data.konamiUnlocked << "\n"
+            << data.blitzHighScore << "\n";
         f.close();
     }
 }
@@ -336,7 +341,9 @@ public:
         bankrupt = false;
         isExpertMode = false;
         tutorialSlide = 0;
-        konamiIndex = 0;  // Сброс счетчика Konami
+        konamiIndex = 0;
+        blitzTimeLeft = BLITZ_TIME;
+        blitzScore = 0;
     }
 
     void Update() {
@@ -345,7 +352,6 @@ public:
         if (glitchTimer > 0.0f) glitchTimer -= dt;
 
         if (state == ST_MENU) {
-            // Konami Code detection (только в меню)
             CheckKonamiCode();
 
             if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
@@ -357,6 +363,9 @@ public:
                     StartRun();
                 }
             }
+            if (IsKeyPressed(KEY_B)) {  // НОВОЕ: запуск блица
+                StartBlitz();
+            }
             if (IsKeyPressed(KEY_E) && saveData.expertUnlocked) {
                 isExpertMode = true;
                 StartRun();
@@ -366,6 +375,29 @@ public:
                 ApplyTheme(saveData.currentTheme);
                 SaveGame(saveData);
                 PlaySoundSafe(soundClick);
+            }
+            return;
+        }
+
+        if (state == ST_BLITZ) {
+            // Таймер блица
+            blitzTimeLeft -= dt;
+            if (blitzTimeLeft <= 0.0f) {
+                blitzTimeLeft = 0.0f;
+                EndBlitz();
+                return;
+            }
+
+            // Обработка ответов
+            if (IsKeyPressed(KEY_ONE))   ResolveBlitz(true);
+            if (IsKeyPressed(KEY_TWO))   ResolveBlitz(false);
+            if (IsKeyPressed(KEY_H) || IsKeyPressed(KEY_THREE)) UseHint();
+            return;
+        }
+
+        if (state == ST_BLITZ_RESULT) {
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_B)) {
+                state = ST_MENU;
             }
             return;
         }
@@ -422,6 +454,8 @@ public:
 
         if (state == ST_MENU) { DrawMenu(); return; }
         if (state == ST_TUTORIAL) { DrawTutorial(); return; }
+        if (state == ST_BLITZ) { DrawBlitz(); return; }
+        if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); return; }
 
         DrawHUD();
         DrawTimerBar();
@@ -451,7 +485,9 @@ private:
     float         glitchTimer = 0.0f;
     SaveData      saveData;
     int           tutorialSlide = 0;
-    int           konamiIndex = 0;  // НОВОЕ: индекс последовательности Konami
+    int           konamiIndex = 0;
+    float         blitzTimeLeft = BLITZ_TIME;  // НОВОЕ: таймер блица
+    int           blitzScore = 0;              // НОВОЕ: счёт блица
 
     bool                    feedbackGood = false;
     std::string             feedbackTitle;
@@ -465,7 +501,6 @@ private:
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
 
-    // Konami Code: ↑↑↓↓←→←→BA
     void CheckKonamiCode() {
         if (IsKeyPressed(KEY_UP)) {
             if (konamiIndex == 0 || konamiIndex == 1) konamiIndex++;
@@ -489,7 +524,6 @@ private:
         }
         else if (IsKeyPressed(KEY_A)) {
             if (konamiIndex == 9) {
-                // Konami Code completed!
                 ActivateKonamiBonus();
                 konamiIndex = 0;
             }
@@ -505,18 +539,64 @@ private:
             bannerTimer = 5.0f;
             SaveGame(saveData);
             PlaySoundSafe(soundAchievement);
-
-            // Автоматически переключаем на GOLD тему
             saveData.currentTheme = THEME_GOLD;
             ApplyTheme(THEME_GOLD);
         }
         else {
-            // Уже разблокировано, просто даем деньги
             player.money += 2000;
             banner = "KONAMI CODE BONUS! +$2000";
             bannerTimer = 3.0f;
             PlaySoundSafe(soundAchievement);
         }
+    }
+
+    // НОВОЕ: запуск режима блица
+    void StartBlitz() {
+        player.Reset();
+        blitzTimeLeft = BLITZ_TIME;
+        blitzScore = 0;
+        hintShown = false;
+        lastIndex = -1;
+        state = ST_BLITZ;
+        NextBlitzEvent();
+    }
+
+    // НОВОЕ: следующее событие в блице
+    void NextBlitzEvent() {
+        int idx = RandInt(0, (int)challenges.size() - 1);
+        if (challenges.size() > 1) {
+            while (idx == lastIndex) idx = RandInt(0, (int)challenges.size() - 1);
+        }
+        lastIndex = idx;
+        cur = challenges[idx];
+        hintShown = false;
+    }
+
+    // НОВОЕ: конец блица
+    void EndBlitz() {
+        if (blitzScore > saveData.blitzHighScore) {
+            saveData.blitzHighScore = blitzScore;
+            SaveGame(saveData);
+            PlaySoundSafe(soundAchievement);
+        }
+        state = ST_BLITZ_RESULT;
+    }
+
+    // НОВОЕ: обработка ответа в блице
+    void ResolveBlitz(bool trusted) {
+        bool good = (trusted && !cur.malicious) || (!trusted && cur.malicious);
+
+        if (good) {
+            PlaySoundSafe(soundCorrect);
+            blitzScore++;
+            player.streak++;
+        }
+        else {
+            PlaySoundSafe(soundWrong);
+            player.streak = 0;
+        }
+
+        NextBlitzEvent();
     }
 
     int RandInt(int lo, int hi) {
@@ -972,6 +1052,100 @@ private:
         }
     }
 
+    // НОВОЕ: отрисовка режима блица
+    void DrawBlitz() {
+        DrawRectangle(0, 0, SCREEN_W, 82, currentPalette.panel);
+        DrawRectangle(0, 82, SCREEN_W, 2, currentPalette.accent);
+
+        // Таймер блица
+        DrawText(TextFormat("TIME: %.1f", blitzTimeLeft), 20, 12, 26,
+            blitzTimeLeft < 10.0f ? currentPalette.bad : currentPalette.good);
+
+        // Счёт блица
+        DrawTextCentered(TextFormat("SCORE: %d", blitzScore), SCREEN_W / 2, 14, 28, currentPalette.accent);
+
+        // Рекорд
+        DrawTextRight(TextFormat("BEST: %d", saveData.blitzHighScore), SCREEN_W - 20, 14, 22, currentPalette.warn);
+
+        // Полоска времени
+        float p = blitzTimeLeft / BLITZ_TIME;
+        Rectangle bar = { 40.0f, 98.0f, (float)SCREEN_W - 80.0f, 12.0f };
+        DrawRectangleRounded(bar, 0.5f, 6, currentPalette.panel2);
+        Rectangle fill = bar; fill.width = bar.width * p;
+        Color col = (p > 0.5f) ? currentPalette.good : (p > 0.25f ? currentPalette.warn : currentPalette.bad);
+        if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 6, col);
+
+        // Карточка события
+        Rectangle card = { 40.0f, 140.0f, (float)SCREEN_W - 80.0f, 290.0f };
+        DrawPanel(card, currentPalette.panel, currentPalette.panel2);
+
+        const char* title = "INCOMING E-MAIL";
+        const char* label = "From:";
+        Color accent = currentPalette.accent;
+        if (cur.type == CH_CALL) { title = "INCOMING CALL"; label = "Caller:"; accent = currentPalette.warn; }
+        if (cur.type == CH_LINK) { title = "LINK CHECK";    label = "Source:"; accent = currentPalette.good; }
+
+        DrawRectangle((int)card.x, (int)card.y, 6, (int)card.height, accent);
+        DrawText(title, (int)card.x + 24, (int)card.y + 18, 22, accent);
+        DrawText(TextFormat("%s %s", label, cur.from.c_str()),
+            (int)card.x + 24, (int)card.y + 52, 18, currentPalette.dim);
+        DrawRectangle((int)card.x + 24, (int)card.y + 80, (int)card.width - 48, 1, currentPalette.panel2);
+
+        DrawWrappedText(cur.body, (int)card.x + 24, (int)card.y + 98,
+            (int)card.width - 48, 22, currentPalette.text);
+
+        if (hintShown) {
+            Rectangle hb = { card.x + 20.0f, card.y + card.height - 70.0f,
+                             card.width - 40.0f, 54.0f };
+            DrawPanel(hb, Color{ 30, 45, 55, 255 }, currentPalette.accent);
+            DrawText("HINT:", (int)hb.x + 14, (int)hb.y + 8, 16, currentPalette.accent);
+            DrawWrappedText(cur.hint, (int)hb.x + 70, (int)hb.y + 8,
+                (int)hb.width - 90, 17, currentPalette.text);
+        }
+
+        // Кнопки
+        float y = 458.0f, h = 66.0f, w = 280.0f;
+        Rectangle b1 = { 40.0f, y, w, h };
+        Rectangle b2 = { 360.0f, y, w, h };
+        Rectangle b3 = { 680.0f, y, w, h };
+
+        const char* trustLabel = "TRUST / OPEN";
+        const char* blockLabel = "BLOCK / DELETE";
+        if (cur.type == CH_CALL) { trustLabel = "COMPLY"; blockLabel = "HANG UP"; }
+        if (cur.type == CH_LINK) { trustLabel = "VISIT LINK"; blockLabel = "DO NOT VISIT"; }
+
+        if (DrawButton(b1, trustLabel, currentPalette.good, true, "[1]")) ResolveBlitz(true);
+        if (DrawButton(b2, blockLabel, currentPalette.bad, true, "[2]")) ResolveBlitz(false);
+
+        bool hintEnabled = player.hints > 0 && !hintShown;
+        std::string hintLabel = hintShown ? "HINT USED" : TextFormat("HINT (%d)", player.hints);
+        if (DrawButton(b3, hintLabel, currentPalette.accent, hintEnabled, "[H]")) UseHint();
+
+        DrawText("1 - trust   |   2 - block   |   H - hint   |   ESC - quit",
+            40, SCREEN_H - 40, 16, currentPalette.dim);
+    }
+
+    // НОВОЕ: результаты блица
+    void DrawBlitzResult() {
+        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(BLACK, 0.88f));
+        Rectangle p = { 180.0f, 110.0f, 640.0f, 480.0f };
+        DrawPanel(p, currentPalette.panel, currentPalette.accent);
+
+        DrawTextCentered("BLITZ COMPLETE!", SCREEN_W / 2, (int)p.y + 26, 40, currentPalette.accent);
+
+        int y = (int)p.y + 100;
+        DrawText(TextFormat("Score:        %d", blitzScore), (int)p.x + 60, y, 26, currentPalette.good); y += 50;
+        DrawText(TextFormat("High Score:   %d", saveData.blitzHighScore), (int)p.x + 60, y, 22, currentPalette.warn); y += 50;
+
+        if (blitzScore == saveData.blitzHighScore && blitzScore > 0) {
+            DrawText("NEW RECORD!", (int)p.x + 60, y, 24, currentPalette.accent);
+            y += 50;
+        }
+
+        DrawTextCentered("PRESS [B] or ENTER to return to menu",
+            SCREEN_W / 2, (int)(p.y + p.height) - 40, 18, currentPalette.dim);
+    }
+
     void DrawHUD() {
         DrawRectangle(0, 0, SCREEN_W, 82, currentPalette.panel);
         DrawRectangle(0, 82, SCREEN_W, 2, currentPalette.accent);
@@ -1175,7 +1349,13 @@ private:
                 SCREEN_W / 2, 205, 18, currentPalette.accent);
         }
 
-        Rectangle p = { 200.0f, 210.0f, 600.0f, 260.0f };
+        // НОВОЕ: рекорд блица
+        if (saveData.blitzHighScore > 0) {
+            DrawTextCentered(TextFormat("BLITZ RECORD: %d", saveData.blitzHighScore),
+                SCREEN_W / 2, 225, 18, currentPalette.warn);
+        }
+
+        Rectangle p = { 200.0f, 240.0f, 600.0f, 260.0f };
         DrawPanel(p, currentPalette.panel, currentPalette.panel2);
 
         int y = (int)p.y + 26;
@@ -1190,28 +1370,28 @@ private:
         DrawWrappedText("Ranks: ROOKIE > AMATEUR > EXPERT > MASTER > LEGEND",
             (int)p.x + 30, y + 6, (int)p.width - 60, 18, currentPalette.dim);
 
-        DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 510, 28, currentPalette.good);
+        DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 530, 28, currentPalette.good);
+        DrawTextCentered("PRESS [B] FOR BLITZ MODE (60 sec)", SCREEN_W / 2, 565, 22, currentPalette.accent);
 
         if (saveData.expertUnlocked) {
-            DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 555, 22, currentPalette.warn);
+            DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 600, 22, currentPalette.warn);
         }
         else {
-            DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 555, 16, currentPalette.dim);
+            DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 600, 16, currentPalette.dim);
         }
 
         if (!saveData.tutorialCompleted) {
-            DrawTextCentered("[TUTORIAL will start on first play]", SCREEN_W / 2, 590, 16, currentPalette.warn);
+            DrawTextCentered("[TUTORIAL will start on first play]", SCREEN_W / 2, 630, 16, currentPalette.warn);
         }
 
         DrawTextCentered(TextFormat("THEME: %s [T to switch]", THEMES[saveData.currentTheme].name.c_str()),
-            SCREEN_W / 2, 620, 18, currentPalette.accent);
+            SCREEN_W / 2, 650, 18, currentPalette.accent);
 
-        // Подсказка о Konami Code (только если разблокировано)
         if (saveData.konamiUnlocked) {
-            DrawTextCentered("KONAMI CODE: UNLOCKED", SCREEN_W / 2, 640, 14, currentPalette.warn);
+            DrawTextCentered("KONAMI CODE: UNLOCKED", SCREEN_W / 2, 670, 14, currentPalette.warn);
         }
 
-        DrawTextCentered("ESC - quit", SCREEN_W / 2, 660, 16, currentPalette.dim);
+        DrawTextCentered("ESC - quit", SCREEN_W / 2, 690, 16, currentPalette.dim);
     }
 };
 
@@ -1221,7 +1401,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5.5 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.6 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
