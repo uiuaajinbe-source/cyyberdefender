@@ -1,10 +1,10 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.9.3
+ *  CYBER DEFENDER v2.0
  *  C++17 + raylib 4.x / 5.x
- *  NEW: Matrix-style binary rain background animation
- *       - Falling 0s and 1s with varying speeds
- *       - Semi-transparent, doesn't interfere with gameplay
- *       - Works in all game states
+ *  NEW: Achievement system with 10 unlockable achievements
+ *       - Dedicated achievements screen (press [A] in menu)
+ *       - Real-time notifications on unlock
+ *       - Progress saved to save.dat
  **********************************************************************/
 
 #include "raylib.h"
@@ -32,7 +32,7 @@ static const float BLITZ_TIME = 60.0f;
 static const int   MAX_PARTICLES = 500;
 static const float CARD_ANIM_DURATION = 0.4f;
 static const float CURSOR_LERP = 0.25f;
-static const int   MATRIX_DROPS = 80;  // Количество "капель" двоичного кода
+static const int   MATRIX_DROPS = 80;
 
 // ====================================================================
 //  PARTICLE SYSTEM
@@ -43,14 +43,22 @@ struct Particle {
 };
 
 // ====================================================================
-//  MATRIX RAIN (НОВОЕ)
+//  MATRIX RAIN
 // ====================================================================
 struct MatrixDrop {
-    float x = 0;
-    float y = 0;
-    float speed = 0;
+    float x = 0, y = 0, speed = 0;
     char symbol = '0';
     float alpha = 0;
+};
+
+// ====================================================================
+//  ACHIEVEMENTS (НОВОЕ)
+// ====================================================================
+struct Achievement {
+    std::string id = "";
+    std::string name = "";
+    std::string description = "";
+    bool unlocked = false;
 };
 
 // ====================================================================
@@ -96,7 +104,7 @@ static ThemePalette currentPalette = THEMES[THEME_DARK];
 //  DATA STRUCTURES
 // ====================================================================
 enum ChallengeType { CH_EMAIL = 0, CH_CALL = 1, CH_LINK = 2 };
-enum GameState { ST_MENU = 0, ST_TUTORIAL, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER, ST_BLITZ, ST_BLITZ_RESULT, ST_SHOP };
+enum GameState { ST_MENU = 0, ST_TUTORIAL, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER, ST_BLITZ, ST_BLITZ_RESULT, ST_SHOP, ST_ACHIEVEMENTS };
 
 struct Challenge {
     ChallengeType type = CH_EMAIL;
@@ -204,20 +212,27 @@ struct SaveData {
     bool konamiUnlocked = false;
     int blitzHighScore = 0;
     std::vector<bool> upgradesOwned;
+    std::vector<bool> achievementsUnlocked;  // НОВОЕ
 };
 
 static SaveData LoadSave() {
     SaveData data;
     data.upgradesOwned.resize(9, false);
+    data.achievementsUnlocked.resize(10, false);
     std::ifstream f("save.dat");
     if (f.is_open()) {
         f >> data.bestMoney >> data.bestRank >> data.expertUnlocked
             >> data.tutorialCompleted >> data.currentTheme >> data.perfectGames
             >> data.konamiUnlocked >> data.blitzHighScore;
         for (int i = 0; i < 9; i++) {
-            int owned;
-            f >> owned;
+            int owned; f >> owned;
             if (i < (int)data.upgradesOwned.size()) data.upgradesOwned[i] = (owned == 1);
+        }
+        for (int i = 0; i < 10; i++) {
+            int unlocked;
+            if (f >> unlocked) {
+                if (i < (int)data.achievementsUnlocked.size()) data.achievementsUnlocked[i] = (unlocked == 1);
+            }
         }
         f.close();
     }
@@ -231,9 +246,8 @@ static void SaveGame(const SaveData& data) {
             << data.expertUnlocked << "\n" << data.tutorialCompleted << "\n"
             << data.currentTheme << "\n" << data.perfectGames << "\n"
             << data.konamiUnlocked << "\n" << data.blitzHighScore << "\n";
-        for (int i = 0; i < 9; i++) {
-            f << (data.upgradesOwned[i] ? 1 : 0) << "\n";
-        }
+        for (int i = 0; i < 9; i++) f << (data.upgradesOwned[i] ? 1 : 0) << "\n";
+        for (int i = 0; i < 10; i++) f << (data.achievementsUnlocked[i] ? 1 : 0) << "\n";
         f.close();
     }
 }
@@ -251,6 +265,13 @@ public:
     int hints = START_HINTS, combo = 0, bestCombo = 0, multiplier = 1;
     int correct = 0, wrong = 0, streak = 0;
     bool shieldActive = false;
+
+    // Для достижений
+    int fastestResponse = 999;
+    int consecutiveCorrect = 0, maxConsecutiveCorrect = 0;
+    bool detectedPhishing = false, detectedCall = false, detectedLink = false, detectedLegit = false;
+    int totalCorrectInRun = 0;
+
     std::string RankName() const {
         std::string name = RANKS[0].name;
         for (const Rank& r : RANKS) if (xp >= r.threshold) name = r.name;
@@ -289,8 +310,8 @@ public:
         Reset();
         HideCursor();
 
-        // Инициализация Matrix Rain (НОВОЕ)
         InitMatrixRain();
+        InitAchievements();
 
         upgrades = {
             { "ANTIVIRUS", "Auto-blocks trojans", 500, saveData.upgradesOwned[0] },
@@ -321,29 +342,85 @@ public:
         if (soundsLoaded && sound.stream.buffer != NULL) PlaySound(sound);
     }
 
-    // НОВОЕ: инициализация Matrix Rain
+    // НОВОЕ: инициализация достижений
+    void InitAchievements() {
+        achievements = {
+            { "FIRST_BLOOD", "First Blood", "Make your first correct decision", false },
+            { "SHARPSHOOTER", "Sharpshooter", "Answer correctly in under 3 seconds", false },
+            { "COMBO_MASTER", "Combo Master", "Reach a combo of x5", false },
+            { "SURVIVOR", "Survivor", "Complete all 10 rounds", false },
+            { "MILLIONAIRE", "Millionaire", "Accumulate $5000 in one run", false },
+            { "PERFECT_ROUND", "Perfect Round", "Get 10 correct answers in a row", false },
+            { "THREAT_EXPERT", "Threat Expert", "Detect all 4 threat types at least once", false },
+            { "BLITZ_MASTER", "Blitz Master", "Score 15+ in Blitz mode", false },
+            { "SHOPAHOLIC", "Shopaholic", "Purchase all 9 upgrades", false },
+            { "KONAMI_HACKER", "Konami Hacker", "Enter the Konami Code", false }
+        };
+        // Восстановить разблокированные из сохранения
+        for (int i = 0; i < (int)achievements.size() && i < (int)saveData.achievementsUnlocked.size(); i++) {
+            achievements[i].unlocked = saveData.achievementsUnlocked[i];
+        }
+    }
+
+    // НОВОЕ: разблокировка достижения
+    void UnlockAchievement(const std::string& id) {
+        for (auto& a : achievements) {
+            if (a.id == id && !a.unlocked) {
+                a.unlocked = true;
+                newAchievementText = "ACHIEVEMENT UNLOCKED: " + a.name;
+                achievementTimer = 4.0f;
+                PlaySoundSafe(soundAchievement);
+                // Сохранить
+                for (int i = 0; i < (int)achievements.size(); i++) {
+                    if (i < (int)saveData.achievementsUnlocked.size()) {
+                        saveData.achievementsUnlocked[i] = achievements[i].unlocked;
+                    }
+                }
+                SaveGame(saveData);
+                break;
+            }
+        }
+    }
+
+    // НОВОЕ: проверка всех достижений
+    void CheckAchievements() {
+        if (player.correct >= 1) UnlockAchievement("FIRST_BLOOD");
+        if (player.fastestResponse < 3 && player.correct > 0) UnlockAchievement("SHARPSHOOTER");
+        if (player.combo >= 5) UnlockAchievement("COMBO_MASTER");
+        if (round >= MAX_ROUNDS && !bankrupt) UnlockAchievement("SURVIVOR");
+        if (player.money >= 5000) UnlockAchievement("MILLIONAIRE");
+        if (player.maxConsecutiveCorrect >= 10) UnlockAchievement("PERFECT_ROUND");
+        if (player.detectedPhishing && player.detectedCall && player.detectedLink && player.detectedLegit) {
+            UnlockAchievement("THREAT_EXPERT");
+        }
+        if (saveData.blitzHighScore >= 15) UnlockAchievement("BLITZ_MASTER");
+
+        bool allUpgrades = true;
+        for (int i = 0; i < 9; i++) {
+            if (!saveData.upgradesOwned[i]) { allUpgrades = false; break; }
+        }
+        if (allUpgrades) UnlockAchievement("SHOPAHOLIC");
+
+        if (saveData.konamiUnlocked) UnlockAchievement("KONAMI_HACKER");
+    }
+
     void InitMatrixRain() {
         matrixDrops.clear();
         for (int i = 0; i < MATRIX_DROPS; i++) {
             MatrixDrop drop;
             drop.x = (float)(rand() % SCREEN_W);
             drop.y = (float)(rand() % SCREEN_H);
-            drop.speed = 1.0f + (float)(rand() % 30) / 10.0f;  // 1.0 - 4.0
+            drop.speed = 1.0f + (float)(rand() % 30) / 10.0f;
             drop.symbol = (rand() % 2 == 0) ? '0' : '1';
-            drop.alpha = 0.1f + (float)(rand() % 20) / 100.0f;  // 0.1 - 0.3
+            drop.alpha = 0.1f + (float)(rand() % 20) / 100.0f;
             matrixDrops.push_back(drop);
         }
     }
 
-    // НОВОЕ: обновление Matrix Rain
     void UpdateMatrixRain() {
         for (auto& drop : matrixDrops) {
             drop.y += drop.speed;
-            // Случайная смена символа
-            if (rand() % 100 < 5) {
-                drop.symbol = (rand() % 2 == 0) ? '0' : '1';
-            }
-            // Возврат наверх
+            if (rand() % 100 < 5) drop.symbol = (rand() % 2 == 0) ? '0' : '1';
             if (drop.y > SCREEN_H) {
                 drop.y = -20.0f;
                 drop.x = (float)(rand() % SCREEN_W);
@@ -352,7 +429,6 @@ public:
         }
     }
 
-    // НОВОЕ: отрисовка Matrix Rain
     void DrawMatrixRain() {
         for (const auto& drop : matrixDrops) {
             Color col = currentPalette.accent;
@@ -377,14 +453,13 @@ public:
         cursorClickAnim = 0.0f;
         cursorPos = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
         cursorTarget = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
+        newAchievementText = "";
+        achievementTimer = 0.0f;
 
         if (saveData.upgradesOwned[6]) player.shieldActive = true;
         if (saveData.upgradesOwned[5]) player.hints++;
     }
 
-    // ====================================================================
-    //  PARTICLE SYSTEM
-    // ====================================================================
     void SpawnParticles(float x, float y, Color color, int count, float speed = 5.0f) {
         for (int i = 0; i < count && (int)particles.size() < MAX_PARTICLES; i++) {
             Particle p;
@@ -421,9 +496,6 @@ public:
         }
     }
 
-    // ====================================================================
-    //  CARD ANIMATION
-    // ====================================================================
     void StartCardAnimation() {
         cardAnimProgress = 0.0f;
         cardAnimActive = true;
@@ -449,9 +521,6 @@ public:
         return t1 * t1 * t1 + 1.0f;
     }
 
-    // ====================================================================
-    //  CUSTOM CURSOR SYSTEM
-    // ====================================================================
     void UpdateCursor(float dt) {
         cursorTarget = GetMousePosition();
         cursorPos.x += (cursorTarget.x - cursorPos.x) * CURSOR_LERP;
@@ -537,17 +606,15 @@ public:
         DrawCircle((int)x, (int)y, 2, WHITE);
     }
 
-    // ====================================================================
-    //  UPDATE & DRAW
-    // ====================================================================
     void Update() {
         float dt = GetFrameTime();
         if (bannerTimer > 0.0f) bannerTimer -= dt;
         if (glitchTimer > 0.0f) glitchTimer -= dt;
+        if (achievementTimer > 0.0f) achievementTimer -= dt;  // НОВОЕ
         UpdateParticles();
         UpdateCardAnimation(dt);
         UpdateCursor(dt);
-        UpdateMatrixRain();  // НОВОЕ
+        UpdateMatrixRain();
 
         if (state == ST_MENU) {
             CheckKonamiCode();
@@ -558,11 +625,21 @@ public:
             if (IsKeyPressed(KEY_U)) { state = ST_TUTORIAL; tutorialSlide = 0; PlaySoundSafe(soundClick); }
             if (IsKeyPressed(KEY_B)) StartBlitz();
             if (IsKeyPressed(KEY_S)) { state = ST_SHOP; PlaySoundSafe(soundClick); }
+            if (IsKeyPressed(KEY_A)) { state = ST_ACHIEVEMENTS; PlaySoundSafe(soundClick); }  // НОВОЕ
             if (IsKeyPressed(KEY_E) && saveData.expertUnlocked) { isExpertMode = true; StartRun(); }
             if (IsKeyPressed(KEY_T)) {
                 saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size();
                 ApplyTheme(saveData.currentTheme);
                 SaveGame(saveData);
+                PlaySoundSafe(soundClick);
+            }
+            return;
+        }
+
+        // НОВОЕ: экран достижений
+        if (state == ST_ACHIEVEMENTS) {
+            if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_A) || IsKeyPressed(KEY_ENTER)) {
+                state = ST_MENU;
                 PlaySoundSafe(soundClick);
             }
             return;
@@ -574,9 +651,7 @@ public:
                 PlaySoundSafe(soundClick);
             }
             for (int i = 0; i < 9; i++) {
-                if (IsKeyPressed(KEY_ONE + i)) {
-                    BuyUpgrade(i);
-                }
+                if (IsKeyPressed(KEY_ONE + i)) BuyUpgrade(i);
             }
             return;
         }
@@ -642,11 +717,12 @@ public:
 
     void Draw() {
         ClearBackground(currentPalette.bg);
-        DrawMatrixRain();  // НОВОЕ: рисуем Matrix Rain первым (на заднем плане)
+        DrawMatrixRain();
 
         if (state == ST_MENU) { DrawMenu(); DrawCustomCursor(); return; }
         if (state == ST_TUTORIAL) { DrawTutorial(); DrawCustomCursor(); return; }
         if (state == ST_SHOP) { DrawShop(); DrawCustomCursor(); return; }
+        if (state == ST_ACHIEVEMENTS) { DrawAchievements(); DrawCustomCursor(); return; }  // НОВОЕ
         if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); DrawCustomCursor(); return; }
         if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); DrawCustomCursor(); return; }
 
@@ -663,6 +739,12 @@ public:
 
         RenderParticles();
         DrawCustomCursor();
+
+        // НОВОЕ: уведомление о достижении
+        if (achievementTimer > 0.0f && !newAchievementText.empty()) {
+            DrawRectangle(0, 0, SCREEN_W, 60, Color{ 0, 0, 0, 200 });
+            DrawTextCentered(newAchievementText, SCREEN_W / 2, 18, 24, Color{ 255, 215, 0, 255 });
+        }
     }
 
 private:
@@ -684,8 +766,9 @@ private:
     std::vector<Challenge> challenges;
     std::vector<RandomEvent> events;
     std::vector<Particle>  particles;
-    std::vector<MatrixDrop> matrixDrops;  // НОВОЕ
+    std::vector<MatrixDrop> matrixDrops;
     std::vector<Upgrade>   upgrades;
+    std::vector<Achievement> achievements;  // НОВОЕ
     std::mt19937           rng;
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
@@ -697,6 +780,10 @@ private:
     Vector2 cursorPos = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
     Vector2 cursorTarget = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
     float cursorClickAnim = 0.0f;
+
+    // НОВОЕ: для уведомлений о достижениях
+    std::string newAchievementText = "";
+    float achievementTimer = 0.0f;
 
     void BuyUpgrade(int index) {
         if (index < 0 || index >= (int)upgrades.size()) return;
@@ -720,6 +807,7 @@ private:
         bannerTimer = 3.0f;
         PlaySoundSafe(soundAchievement);
         SpawnParticles(500.0f, 300.0f, currentPalette.good, 30, 6.0f);
+        CheckAchievements();  // НОВОЕ: проверить достижения после покупки
     }
 
     void CheckKonamiCode() {
@@ -748,6 +836,7 @@ private:
                 SpawnParticles((float)(200 + i * 150), (float)(200 + (i % 2) * 100),
                     Color{ 255, 215, 0, 255 }, 40, 8.0f);
             }
+            CheckAchievements();  // НОВОЕ
         }
         else {
             player.money += 2000;
@@ -786,6 +875,7 @@ private:
                 SpawnParticles((float)(300 + i * 200), 350.0f, currentPalette.warn, 50, 7.0f);
             }
         }
+        CheckAchievements();  // НОВОЕ
         state = ST_BLITZ_RESULT;
     }
 
@@ -951,6 +1041,61 @@ private:
         DrawTextCentered("Press [1-9] to buy  |  [ESC] or [M] to return", SCREEN_W / 2, SCREEN_H - 40, 18, currentPalette.dim);
     }
 
+    // НОВОЕ: экран достижений
+    void DrawAchievements() {
+        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, currentPalette.bg);
+
+        DrawTextCentered("ACHIEVEMENTS", SCREEN_W / 2, 30, 48, currentPalette.accent);
+
+        int unlocked = 0;
+        for (const auto& a : achievements) if (a.unlocked) unlocked++;
+        DrawTextCentered(TextFormat("Unlocked: %d / %d", unlocked, (int)achievements.size()),
+            SCREEN_W / 2, 85, 22, currentPalette.warn);
+
+        // Прогресс-бар
+        Rectangle progBg = { 100.0f, 115.0f, (float)SCREEN_W - 200.0f, 10.0f };
+        DrawRectangleRounded(progBg, 0.5f, 5, currentPalette.panel2);
+        Rectangle progFill = progBg;
+        progFill.width = progBg.width * ((float)unlocked / (float)achievements.size());
+        DrawRectangleRounded(progFill, 0.5f, 5, currentPalette.good);
+
+        // Список достижений (2 колонки)
+        int colWidth = 420;
+        int startX1 = 60;
+        int startX2 = SCREEN_W - colWidth - 60;
+        int startY = 145;
+        int itemHeight = 70;
+        int spacing = 8;
+
+        for (int i = 0; i < (int)achievements.size(); i++) {
+            const Achievement& ach = achievements[i];
+            int col = (i < 5) ? 0 : 1;
+            int row = (i < 5) ? i : (i - 5);
+            int x = (col == 0) ? startX1 : startX2;
+            int y = startY + row * (itemHeight + spacing);
+
+            Rectangle card = { (float)x, (float)y, (float)colWidth, (float)itemHeight };
+            Color cardColor = ach.unlocked ? Color{ 50, 50, 80, 255 } : Color{ 30, 30, 40, 255 };
+            Color borderColor = ach.unlocked ? Color{ 255, 215, 0, 255 } : currentPalette.panel2;
+            DrawPanel(card, cardColor, borderColor);
+
+            // Иконка
+            std::string icon = ach.unlocked ? "[✓]" : "[ ]";
+            Color iconColor = ach.unlocked ? currentPalette.good : currentPalette.dim;
+            DrawText(icon.c_str(), (int)card.x + 15, (int)card.y + 15, 22, iconColor);
+
+            // Название
+            Color nameColor = ach.unlocked ? Color{ 255, 215, 0, 255 } : currentPalette.dim;
+            DrawText(ach.name.c_str(), (int)card.x + 50, (int)card.y + 12, 20, nameColor);
+
+            // Описание
+            DrawText(ach.description.c_str(), (int)card.x + 50, (int)card.y + 38, 14,
+                ach.unlocked ? currentPalette.text : currentPalette.dim);
+        }
+
+        DrawTextCentered("Press [A] or [ESC] to return", SCREEN_W / 2, SCREEN_H - 40, 18, currentPalette.dim);
+    }
+
     void StartRun() { Reset(); state = ST_PLAY; NextRound(); }
 
     void NextRound() {
@@ -999,9 +1144,18 @@ private:
         feedbackLines.clear(); feedbackGood = good;
         int penaltyMult = isExpertMode ? 2 : 1;
 
+        // Отслеживание времени ответа для достижения Sharpshooter
+        float responseTime = BASE_TIME - timeLeft;
+        if (responseTime < player.fastestResponse) player.fastestResponse = (int)responseTime;
+
         if (good) {
             PlaySoundSafe(soundCorrect);
             player.streak++;
+            player.consecutiveCorrect++;
+            if (player.consecutiveCorrect > player.maxConsecutiveCorrect) {
+                player.maxConsecutiveCorrect = player.consecutiveCorrect;
+            }
+            player.totalCorrectInRun++;
             SpawnParticles(500.0f, 300.0f, currentPalette.good, 25, 5.0f);
             SpawnParticles(500.0f, 300.0f, WHITE, 10, 3.0f);
             if (player.combo > 0 && (player.combo + 1) % 5 == 0) {
@@ -1025,6 +1179,13 @@ private:
             player.bestCombo = std::max(player.bestCombo, player.combo);
             player.correct++;
             player.AddXP(xpGain);
+
+            // Отметить тип угрозы для достижения Threat Expert
+            if (cur.type == CH_EMAIL && cur.malicious) player.detectedPhishing = true;
+            if (cur.type == CH_CALL && cur.malicious) player.detectedCall = true;
+            if (cur.type == CH_LINK && cur.malicious) player.detectedLink = true;
+            if (!cur.malicious) player.detectedLegit = true;
+
             feedbackTitle = timeout ? "TOO SLOW" : "CORRECT!";
             feedbackLines.push_back(TextFormat("+$%d   + %d XP", moneyGain, xpGain));
             if (speedBonus > 0) feedbackLines.push_back(TextFormat("Speed bonus: +$%d", speedBonus * player.multiplier));
@@ -1047,10 +1208,12 @@ private:
                 feedbackLines.push_back("Your Shield absorbed this mistake!");
                 feedbackLines.push_back("");
                 feedbackLines.push_back(cur.explain);
+                player.consecutiveCorrect = 0;
                 return;
             }
             PlaySoundSafe(soundWrong);
             player.streak = 0;
+            player.consecutiveCorrect = 0;
             int penalty = timeout ? 250 : ((cur.type == CH_CALL) ? 400 : (cur.type == CH_EMAIL ? 300 : 350));
             penalty *= penaltyMult;
             player.money = std::max(0, player.money - penalty);
@@ -1068,6 +1231,8 @@ private:
         player.multiplier = 1; hintShown = false;
         if (player.money <= 0 || player.integrity <= 0) bankrupt = true;
         state = ST_FEEDBACK;
+
+        CheckAchievements();  // НОВОЕ: проверить достижения после каждого ответа
     }
 
     void AdvanceAfterFeedback() {
@@ -1085,6 +1250,7 @@ private:
                 if (!isExpertMode) saveData.expertUnlocked = true;
             }
             SaveGame(saveData);
+            CheckAchievements();  // НОВОЕ
             state = ST_GAMEOVER;
         }
         else NextRound();
@@ -1292,7 +1458,16 @@ private:
         if (saveData.bestMoney > 0) DrawTextCentered(TextFormat("BEST: $%d  |  RANK: %s", saveData.bestMoney, saveData.bestRank.c_str()), SCREEN_W / 2, 160, 18, currentPalette.warn);
         if (saveData.perfectGames > 0) DrawTextCentered(TextFormat("PERFECT GAMES: %d", saveData.perfectGames), SCREEN_W / 2, 180, 18, currentPalette.accent);
         if (saveData.blitzHighScore > 0) DrawTextCentered(TextFormat("BLITZ RECORD: %d", saveData.blitzHighScore), SCREEN_W / 2, 200, 18, currentPalette.warn);
-        Rectangle p = { 200.0f, 220.0f, 600.0f, 260.0f };
+
+        // НОВОЕ: показать количество разблокированных достижений
+        int unlockedAch = 0;
+        for (const auto& a : achievements) if (a.unlocked) unlockedAch++;
+        if (unlockedAch > 0) {
+            DrawTextCentered(TextFormat("ACHIEVEMENTS: %d / %d", unlockedAch, (int)achievements.size()),
+                SCREEN_W / 2, 220, 18, Color{ 255, 215, 0, 255 });
+        }
+
+        Rectangle p = { 200.0f, 240.0f, 600.0f, 260.0f };
         DrawPanel(p, currentPalette.panel, currentPalette.panel2);
         int y = (int)p.y + 26;
         y = DrawWrappedText("You get 10 rounds. Each round shows an e-mail, a phone call or a link.", (int)p.x + 30, y, (int)p.width - 60, 20, currentPalette.text);
@@ -1300,21 +1475,22 @@ private:
         y = DrawWrappedText("Use HINTS (H) when unsure - you only have 3.", (int)p.x + 30, y + 6, (int)p.width - 60, 20, currentPalette.accent);
         y = DrawWrappedText("Random events can help or hurt. Combos and XP raise your rank.", (int)p.x + 30, y + 6, (int)p.width - 60, 20, currentPalette.warn);
         DrawWrappedText("Ranks: ROOKIE > AMATEUR > EXPERT > MASTER > LEGEND", (int)p.x + 30, y + 6, (int)p.width - 60, 18, currentPalette.dim);
-        DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 505, 26, currentPalette.good);
-        DrawTextCentered("PRESS [B] FOR BLITZ MODE (60 sec)", SCREEN_W / 2, 540, 22, currentPalette.accent);
-        DrawTextCentered("PRESS [S] FOR SHOP", SCREEN_W / 2, 570, 22, currentPalette.warn);
-        DrawTextCentered("PRESS [U] FOR TUTORIAL", SCREEN_W / 2, 600, 22, currentPalette.warn);
-        if (saveData.expertUnlocked) DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 630, 22, currentPalette.warn);
-        else DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 630, 16, currentPalette.dim);
-        DrawTextCentered(TextFormat("THEME: %s [T to switch]", THEMES[saveData.currentTheme].name.c_str()), SCREEN_W / 2, 655, 18, currentPalette.accent);
-        if (saveData.konamiUnlocked) DrawTextCentered("KONAMI CODE: UNLOCKED", SCREEN_W / 2, 675, 14, currentPalette.warn);
-        DrawTextCentered("ESC - quit", SCREEN_W / 2, 690, 16, currentPalette.dim);
+        DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 520, 26, currentPalette.good);
+        DrawTextCentered("PRESS [B] FOR BLITZ MODE (60 sec)", SCREEN_W / 2, 550, 22, currentPalette.accent);
+        DrawTextCentered("PRESS [S] FOR SHOP", SCREEN_W / 2, 575, 22, currentPalette.warn);
+        DrawTextCentered("PRESS [A] FOR ACHIEVEMENTS", SCREEN_W / 2, 600, 22, Color{ 255, 215, 0, 255 });  // НОВОЕ
+        DrawTextCentered("PRESS [U] FOR TUTORIAL", SCREEN_W / 2, 625, 22, currentPalette.warn);
+        if (saveData.expertUnlocked) DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 650, 22, currentPalette.warn);
+        else DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 650, 16, currentPalette.dim);
+        DrawTextCentered(TextFormat("THEME: %s [T to switch]", THEMES[saveData.currentTheme].name.c_str()), SCREEN_W / 2, 670, 18, currentPalette.accent);
+        if (saveData.konamiUnlocked) DrawTextCentered("KONAMI CODE: UNLOCKED", SCREEN_W / 2, 688, 14, currentPalette.warn);
+        DrawTextCentered("ESC - quit", SCREEN_W / 2, 695, 14, currentPalette.dim);
     }
 };
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.9.3 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.0 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
