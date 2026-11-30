@@ -1,10 +1,7 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.7.1
+ *  CYBER DEFENDER v1.8.1
  *  C++17 + raylib 4.x / 5.x
- *  NEW: Card appearance animation (slide + fade)
- *       - Cards slide in from right with fade
- *       - Buttons appear with cascade delay
- *       - Works in both Normal and Blitz modes
+ *  FIX: Vector2Distance, DrawButton scope, bracket errors
  **********************************************************************/
 
 #include "raylib.h"
@@ -30,7 +27,8 @@ static const int   MAX_INTEGRITY = 100;
 static const int   EVENT_CHANCE = 35;
 static const float BLITZ_TIME = 60.0f;
 static const int   MAX_PARTICLES = 500;
-static const float CARD_ANIM_DURATION = 0.4f;  // Длительность анимации карточки (сек)
+static const float CARD_ANIM_DURATION = 0.4f;
+static const float CURSOR_LERP = 0.25f;
 
 // ====================================================================
 //  PARTICLE SYSTEM
@@ -108,7 +106,7 @@ static const std::vector<Rank> RANKS = {
 };
 
 // ====================================================================
-//  DRAW HELPERS
+//  DRAW HELPERS (объявлены ДО класса Game)
 // ====================================================================
 static void DrawTextCentered(const std::string& s, int centerX, int y, int size, Color col) {
     int w = MeasureText(s.c_str(), size);
@@ -152,6 +150,7 @@ static void DrawPanel(Rectangle r, Color fill, Color border) {
     DrawRectangleLinesEx(r, 2.0f, border);
 }
 
+// DrawButton объявлена КАК СВОБОДНАЯ ФУНКЦИЯ до класса Game
 static bool DrawButton(Rectangle r, const std::string& label, Color accent, bool enabled, const std::string& keyTag) {
     Vector2 m = GetMousePosition();
     bool hover = enabled && CheckCollisionPointRec(m, r);
@@ -253,6 +252,7 @@ public:
         soundAchievement = LoadSound("achievement.wav");
         soundsLoaded = true;
         Reset();
+        HideCursor();
     }
 
     ~Game() {
@@ -264,6 +264,7 @@ public:
             if (soundAchievement.stream.buffer != NULL) UnloadSound(soundAchievement);
             CloseAudioDevice();
         }
+        ShowCursor();
     }
 
     void PlaySoundSafe(Sound& sound) {
@@ -279,9 +280,12 @@ public:
         bankrupt = false; isExpertMode = false; tutorialSlide = 0; konamiIndex = 0;
         blitzTimeLeft = BLITZ_TIME; blitzScore = 0;
         particles.clear();
-        cardAnimProgress = 1.0f;  // НОВОЕ: карточка сразу видна в меню
+        cardAnimProgress = 1.0f;
         cardAnimActive = false;
         buttonsAnimProgress = 1.0f;
+        cursorClickAnim = 0.0f;
+        cursorPos = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
+        cursorTarget = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
     }
 
     // ====================================================================
@@ -324,7 +328,7 @@ public:
     }
 
     // ====================================================================
-    //  CARD ANIMATION (НОВОЕ)
+    //  CARD ANIMATION
     // ====================================================================
     void StartCardAnimation() {
         cardAnimProgress = 0.0f;
@@ -340,17 +344,125 @@ public:
                 cardAnimActive = false;
             }
         }
-        // Кнопки появляются с задержкой (каскад)
         if (cardAnimProgress > 0.5f) {
             buttonsAnimProgress += dt / (CARD_ANIM_DURATION * 0.5f);
             if (buttonsAnimProgress > 1.0f) buttonsAnimProgress = 1.0f;
         }
     }
 
-    // Easing function (ease-out cubic) для плавности
     float EaseOutCubic(float t) {
         float t1 = t - 1.0f;
         return t1 * t1 * t1 + 1.0f;
+    }
+
+    // ====================================================================
+    //  CUSTOM CURSOR SYSTEM
+    // ====================================================================
+    void UpdateCursor(float dt) {
+        cursorTarget = GetMousePosition();
+
+        // Плавное движение (lerp)
+        cursorPos.x += (cursorTarget.x - cursorPos.x) * CURSOR_LERP;
+        cursorPos.y += (cursorTarget.y - cursorPos.y) * CURSOR_LERP;
+
+        // Анимация клика
+        if (cursorClickAnim > 0.0f) {
+            cursorClickAnim -= dt * 4.0f;
+            if (cursorClickAnim < 0.0f) cursorClickAnim = 0.0f;
+        }
+
+        // Анимация нажатия
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) ||
+            IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+            cursorClickAnim = 1.0f;
+        }
+
+        // След курсора
+        float dx = cursorTarget.x - cursorPos.x;
+        float dy = cursorTarget.y - cursorPos.y;
+        float moveSpeed = sqrt(dx * dx + dy * dy);  // ИСПРАВЛЕНО: вместо Vector2Distance
+        if (moveSpeed > 2.0f && (int)particles.size() < MAX_PARTICLES - 5) {
+            Particle p;
+            p.x = cursorPos.x; p.y = cursorPos.y;
+            p.vx = (float)(rand() % 20 - 10) / 20.0f;
+            p.vy = (float)(rand() % 20 - 10) / 20.0f;
+            p.life = 1.0f;
+            p.maxLife = 0.3f;
+            p.size = 2.0f;
+            p.color = currentPalette.accent;
+            particles.push_back(p);
+        }
+    }
+
+    void DrawShield(float x, float y, float size, Color color) {
+        Vector2 points[7];
+        points[0] = { x, y - size };
+        points[1] = { x + size * 0.9f, y - size * 0.5f };
+        points[2] = { x + size * 0.9f, y + size * 0.2f };
+        points[3] = { x, y + size };
+        points[4] = { x - size * 0.9f, y + size * 0.2f };
+        points[5] = { x - size * 0.9f, y - size * 0.5f };
+        points[6] = { x, y - size };
+
+        for (int i = 0; i < 6; i++) {
+            DrawLine((int)points[i].x, (int)points[i].y,
+                (int)points[i + 1].x, (int)points[i + 1].y, color);
+        }
+
+        float innerSize = size * 0.6f;
+        Vector2 inner[7];
+        inner[0] = { x, y - innerSize };
+        inner[1] = { x + innerSize * 0.9f, y - innerSize * 0.5f };
+        inner[2] = { x + innerSize * 0.9f, y + innerSize * 0.2f };
+        inner[3] = { x, y + innerSize };
+        inner[4] = { x - innerSize * 0.9f, y + innerSize * 0.2f };
+        inner[5] = { x - innerSize * 0.9f, y - innerSize * 0.5f };
+        inner[6] = { x, y - innerSize };
+
+        for (int i = 0; i < 6; i++) {
+            DrawLine((int)inner[i].x, (int)inner[i].y,
+                (int)inner[i + 1].x, (int)inner[i + 1].y, color);
+        }
+    }
+
+    void DrawCustomCursor() {
+        float x = cursorPos.x;
+        float y = cursorPos.y;
+        float scale = 1.0f + cursorClickAnim * 0.3f;
+
+        Color cursorColor = currentPalette.accent;
+        Vector2 m = GetMousePosition();
+
+        bool overButton = false;
+        if (state == ST_PLAY || state == ST_BLITZ) {
+            float by = 458.0f, bh = 66.0f, bw = 280.0f;
+            if (m.y >= by && m.y <= by + bh) {
+                if ((m.x >= 40 && m.x <= 40 + bw) ||
+                    (m.x >= 360 && m.x <= 360 + bw) ||
+                    (m.x >= 680 && m.x <= 680 + bw)) {
+                    overButton = true;
+                }
+            }
+        }
+
+        if (overButton) cursorColor = currentPalette.good;
+
+        // Свечение
+        for (int i = 3; i >= 1; i--) {
+            Color glow = cursorColor;
+            glow.a = (unsigned char)(40 / i);
+            DrawCircle((int)x, (int)y, (int)(18.0f * scale * i), glow);
+        }
+
+        // Щит
+        DrawShield(x, y, 14.0f * scale, cursorColor);
+
+        // Перекрестие
+        DrawLine((int)(x - 6 * scale), (int)y, (int)(x + 6 * scale), (int)y, WHITE);
+        DrawLine((int)x, (int)(y - 6 * scale), (int)x, (int)(y + 6 * scale), WHITE);
+
+        // Точка в центре
+        DrawCircle((int)x, (int)y, 2, WHITE);
     }
 
     // ====================================================================
@@ -361,7 +473,8 @@ public:
         if (bannerTimer > 0.0f) bannerTimer -= dt;
         if (glitchTimer > 0.0f) glitchTimer -= dt;
         UpdateParticles();
-        UpdateCardAnimation(dt);  // НОВОЕ: обновляем анимацию карточки
+        UpdateCardAnimation(dt);
+        UpdateCursor(dt);
 
         if (state == ST_MENU) {
             CheckKonamiCode();
@@ -385,7 +498,6 @@ public:
             blitzTimeLeft -= dt;
             if (blitzTimeLeft <= 0.0f) { blitzTimeLeft = 0.0f; EndBlitz(); return; }
             if (IsKeyPressed(KEY_ESCAPE)) { EndBlitz(); return; }
-            // Блокируем ввод пока карточка анимируется
             if (cardAnimActive) return;
             if (IsKeyPressed(KEY_ONE))   ResolveBlitz(true);
             if (IsKeyPressed(KEY_TWO))   ResolveBlitz(false);
@@ -427,7 +539,6 @@ public:
             return;
         }
 
-        // Блокируем ввод пока карточка анимируется
         if (cardAnimActive) {
             timeLeft -= dt;
             if (timeLeft <= 0.0f) { timeLeft = 0.0f; OnTimeout(); }
@@ -444,15 +555,15 @@ public:
 
     void Draw() {
         ClearBackground(currentPalette.bg);
-        if (state == ST_MENU) { DrawMenu(); return; }
-        if (state == ST_TUTORIAL) { DrawTutorial(); return; }
-        if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); return; }
-        if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); return; }
+        if (state == ST_MENU) { DrawMenu(); DrawCustomCursor(); return; }
+        if (state == ST_TUTORIAL) { DrawTutorial(); DrawCustomCursor(); return; }
+        if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); DrawCustomCursor(); return; }
+        if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); DrawCustomCursor(); return; }
 
         DrawHUD();
         DrawTimerBar();
-        DrawChallengeCard();  // Карточка с анимацией
-        DrawButtons();        // Кнопки с каскадной анимацией
+        DrawChallengeCard();
+        DrawButtons();
         DrawBanner();
         DrawFooter();
 
@@ -461,6 +572,7 @@ public:
         if (state == ST_GAMEOVER) DrawGameOver();
 
         RenderParticles();
+        DrawCustomCursor();
     }
 
 private:
@@ -486,10 +598,13 @@ private:
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
 
-    // НОВОЕ: поля для анимации карточки
-    float cardAnimProgress = 1.0f;      // 0.0 = невидима, 1.0 = полностью видна
+    float cardAnimProgress = 1.0f;
     bool  cardAnimActive = false;
-    float buttonsAnimProgress = 1.0f;   // Для каскадного появления кнопок
+    float buttonsAnimProgress = 1.0f;
+
+    Vector2 cursorPos = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
+    Vector2 cursorTarget = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
+    float cursorClickAnim = 0.0f;
 
     void CheckKonamiCode() {
         if (IsKeyPressed(KEY_UP)) { if (konamiIndex == 0 || konamiIndex == 1) konamiIndex++; else konamiIndex = 0; }
@@ -543,7 +658,7 @@ private:
         lastIndex = idx;
         cur = challenges[idx];
         hintShown = false;
-        StartCardAnimation();  // НОВОЕ: запускаем анимацию
+        StartCardAnimation();
     }
 
     void EndBlitz() {
@@ -633,23 +748,29 @@ private:
         if (tutorialSlide == 0) {
             DrawText("1. PHISHING EMAILS", contentX, contentY, 32, currentPalette.accent); contentY += 50;
             DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn); contentY += 35;
-            for (const auto& flag : std::vector<std::string>{ "Urgent language: 'ACT NOW!'", "Fake sender domain", "Requests for passwords/PIN", "Suspicious links", "Too good to be true" }) {
-                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
-            }
+            DrawText("> Urgent language: 'ACT NOW!'", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Fake sender domain", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Requests for passwords/PIN", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Suspicious links", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Too good to be true", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
         }
         else if (tutorialSlide == 1) {
             DrawText("2. VISHING (PHONE SCAMS)", contentX, contentY, 32, currentPalette.warn); contentY += 50;
             DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn); contentY += 35;
-            for (const auto& flag : std::vector<std::string>{ "Asks for SMS codes", "Pressure tactics", "Payment via gift cards", "Spoofed numbers", "AI voice clones" }) {
-                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
-            }
+            DrawText("> Asks for SMS codes", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Pressure tactics", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Payment via gift cards", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Spoofed numbers", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> AI voice clones", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
         }
         else {
             DrawText("3. MALICIOUS LINKS", contentX, contentY, 32, currentPalette.good); contentY += 50;
             DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn); contentY += 35;
-            for (const auto& flag : std::vector<std::string>{ "Typosquatting (amaz0n)", "Subdomain tricks", "No HTTPS", "QR codes on objects", "Shortened URLs" }) {
-                DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
-            }
+            DrawText("> Typosquatting (amaz0n)", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Subdomain tricks", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> No HTTPS", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> QR codes on objects", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
+            DrawText("> Shortened URLs", contentX + 10, contentY, 18, currentPalette.text); contentY += 28;
         }
         float btnY = 600.0f;
         Rectangle btnPrev = { 100.0f, btnY, 200.0f, 50.0f };
@@ -678,7 +799,7 @@ private:
         pendingTime = 0; timeLeft = timeLimit;
         if (isExpertMode) player.hints = 0;
         state = ST_PLAY;
-        StartCardAnimation();  // НОВОЕ: запускаем анимацию карточки
+        StartCardAnimation();
     }
 
     void MaybeRandomEvent() {
@@ -784,47 +905,29 @@ private:
         else NextRound();
     }
 
-    // ====================================================================
-    //  DRAW CHALLENGE CARD WITH ANIMATION (НОВОЕ)
-    // ====================================================================
     void DrawChallengeCard() {
         Rectangle card = { 40.0f, 140.0f, (float)SCREEN_W - 80.0f, 290.0f };
-
-        // Вычисляем параметры анимации
         float easedProgress = EaseOutCubic(cardAnimProgress);
-        float slideOffset = (1.0f - easedProgress) * 200.0f;  // Сдвиг справа на 200px
-        float alpha = easedProgress;  // Прозрачность от 0 до 1
-
-        // Применяем сдвиг к карточке
+        float slideOffset = (1.0f - easedProgress) * 200.0f;
+        float alpha = easedProgress;
         Rectangle animCard = card;
         animCard.x += slideOffset;
-
-        // Рисуем карточку с прозрачностью
         Color panelAlpha = currentPalette.panel;
         panelAlpha.a = (unsigned char)(panelAlpha.a * alpha);
         Color borderAlpha = currentPalette.panel2;
         borderAlpha.a = (unsigned char)(borderAlpha.a * alpha);
-
         DrawPanel(animCard, panelAlpha, borderAlpha);
-
         const char* title = "INCOMING E-MAIL"; const char* label = "From:"; Color accent = currentPalette.accent;
         if (cur.type == CH_CALL) { title = "INCOMING CALL"; label = "Caller:"; accent = currentPalette.warn; }
         if (cur.type == CH_LINK) { title = "LINK CHECK"; label = "Source:"; accent = currentPalette.good; }
-
-        // Применяем прозрачность к тексту
-        Color accentAlpha = accent;
-        accentAlpha.a = (unsigned char)(accent.a * alpha);
-        Color dimAlpha = currentPalette.dim;
-        dimAlpha.a = (unsigned char)(dimAlpha.a * alpha);
-        Color textAlpha = currentPalette.text;
-        textAlpha.a = (unsigned char)(textAlpha.a * alpha);
-
+        Color accentAlpha = accent; accentAlpha.a = (unsigned char)(accent.a * alpha);
+        Color dimAlpha = currentPalette.dim; dimAlpha.a = (unsigned char)(dimAlpha.a * alpha);
+        Color textAlpha = currentPalette.text; textAlpha.a = (unsigned char)(textAlpha.a * alpha);
         DrawRectangle((int)animCard.x, (int)animCard.y, 6, (int)animCard.height, accentAlpha);
         DrawText(title, (int)animCard.x + 24, (int)animCard.y + 18, 22, accentAlpha);
         DrawText(TextFormat("%s %s", label, cur.from.c_str()), (int)animCard.x + 24, (int)animCard.y + 52, 18, dimAlpha);
         DrawRectangle((int)animCard.x + 24, (int)animCard.y + 80, (int)animCard.width - 48, 1, borderAlpha);
         DrawWrappedText(cur.body, (int)animCard.x + 24, (int)animCard.y + 98, (int)animCard.width - 48, 22, textAlpha);
-
         if (hintShown) {
             Rectangle hb = { animCard.x + 20.0f, animCard.y + animCard.height - 70.0f,
                              animCard.width - 40.0f, 54.0f };
@@ -834,25 +937,16 @@ private:
         }
     }
 
-    // ====================================================================
-    //  DRAW BUTTONS WITH CASCADE ANIMATION (НОВОЕ)
-    // ====================================================================
     void DrawButtons() {
         float y = 458.0f, h = 66.0f, w = 280.0f;
         Rectangle b1 = { 40.0f, y, w, h }, b2 = { 360.0f, y, w, h }, b3 = { 680.0f, y, w, h };
-
         const char* trustLabel = "TRUST / OPEN"; const char* blockLabel = "BLOCK / DELETE";
         if (cur.type == CH_CALL) { trustLabel = "COMPLY"; blockLabel = "HANG UP"; }
         if (cur.type == CH_LINK) { trustLabel = "VISIT LINK"; blockLabel = "DO NOT VISIT"; }
-
         bool play = (state == ST_PLAY);
-
-        // Каскадная анимация кнопок
         float btn1Alpha = std::max(0.0f, (buttonsAnimProgress - 0.0f) / 0.33f);
         float btn2Alpha = std::max(0.0f, (buttonsAnimProgress - 0.33f) / 0.33f);
         float btn3Alpha = std::max(0.0f, (buttonsAnimProgress - 0.66f) / 0.34f);
-
-        // Рисуем кнопки с прозрачностью
         if (btn1Alpha > 0.0f) {
             Color origAccent = currentPalette.good;
             origAccent.a = (unsigned char)(origAccent.a * btn1Alpha);
@@ -884,11 +978,8 @@ private:
         Rectangle fill = bar; fill.width = bar.width * p;
         Color col = (p > 0.5f) ? currentPalette.good : (p > 0.25f ? currentPalette.warn : currentPalette.bad);
         if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 6, col);
-
-        // Карточка с анимацией
         DrawChallengeCard();
         DrawButtons();
-
         DrawText("1 - trust   |   2 - block   |   H - hint   |   ESC - quit", 40, SCREEN_H - 40, 16, currentPalette.dim);
     }
 
@@ -1037,7 +1128,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.7.1 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.8.1 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
