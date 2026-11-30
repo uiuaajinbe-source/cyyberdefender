@@ -1,9 +1,10 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.3.1
+ *  CYBER DEFENDER v2.4
  *  C++17 + raylib 5.x compatible
- *  FIX: frameCount for raylib 5.x, explicit casts, sqrtf
- *  FEATURES: 60 scenarios, animated menu, achievements, shop,
- *            matrix rain, custom cursor, procedural sound fallback
+ *  NEW: Statistics chart by threat type (Email/Call/Link)
+ *       - Bar chart in Game Over screen
+ *       - Shows accuracy percentage for each type
+ *       - Color-coded: green >70%, yellow 50-70%, red <50%
  **********************************************************************/
 
 #include "raylib.h"
@@ -34,13 +35,13 @@ static const float CURSOR_LERP = 0.25f;
 static const int   MATRIX_DROPS = 80;
 
 // ====================================================================
-//  PROGRAMMATIC SOUND GENERATION (raylib 5.x compatible)
+//  PROGRAMMATIC SOUND GENERATION
 // ====================================================================
 static Wave GenerateBeepWave(float frequency, float duration, float volume = 0.3f) {
     int sampleRate = 44100;
     int samples = (int)(sampleRate * duration);
     Wave wave = { 0 };
-    wave.frameCount = samples;      // raylib 5.x uses frameCount
+    wave.frameCount = samples;
     wave.sampleRate = sampleRate;
     wave.sampleSize = 16;
     wave.channels = 1;
@@ -281,6 +282,11 @@ public:
     int consecutiveCorrect = 0, maxConsecutiveCorrect = 0;
     bool detectedPhishing = false, detectedCall = false, detectedLink = false, detectedLegit = false;
     int totalCorrectInRun = 0;
+
+    // НОВОЕ: статистика по типам угроз
+    int emailCorrect = 0, emailTotal = 0;
+    int callCorrect = 0, callTotal = 0;
+    int linkCorrect = 0, linkTotal = 0;
 
     std::string RankName() const {
         std::string name = RANKS[0].name;
@@ -588,7 +594,7 @@ public:
         }
         float dx = cursorTarget.x - cursorPos.x;
         float dy = cursorTarget.y - cursorPos.y;
-        float moveSpeed = sqrtf(dx * dx + dy * dy);  // sqrtf для float
+        float moveSpeed = sqrtf(dx * dx + dy * dy);
         if (moveSpeed > 2.0f && (int)particles.size() < MAX_PARTICLES - 5) {
             Particle p;
             p.x = cursorPos.x; p.y = cursorPos.y;
@@ -1073,7 +1079,6 @@ private:
 
     void LoadData() {
         challenges = {
-            // ==================== EMAIL (20 штук) ====================
             { CH_EMAIL, "support@steam-help.ru", "Your Steam account has been locked!\nConfirm your identity here: http://steam-login.xyz/verify", true, "The domain 'steam-login.xyz' is not owned by Steam.", "Phishing: fake domain + fake urgency." },
             { CH_EMAIL, "boss@company.com", "Hi! Project call tomorrow at 3 PM.\nThe invite is already in your calendar.", false, "Internal company domain, no credential request.", "Legit: normal work message from an internal address." },
             { CH_EMAIL, "noreply@lottery-intl.com", "CONGRATULATIONS! You won an iPhone 15!\nClaim your prize: http://prize-win.net/claim", true, "You never entered any lottery. Free prize = bait.", "Phishing: classic 'you won a prize' scam." },
@@ -1094,8 +1099,6 @@ private:
             { CH_EMAIL, "noreply@netflix-billing.com", "Your Netflix subscription payment failed.\nUpdate your card: http://netflix-update.ru/pay", true, "Domain is not netflix.com.", "Fake subscription renewal: credential theft." },
             { CH_EMAIL, "delivery@fedex-tracking.net", "Your package couldn't be delivered.\nPay the $2.99 fee: http://fedex-fee.ru/pay", true, "FedEx uses fedex.com, not fedex-tracking.net.", "Fake delivery fee scam." },
             { CH_EMAIL, "security@paypal-verify.com", "Unusual activity on your PayPal account.\nConfirm your identity: http://paypal-confirm.ru/verify", true, "PayPal uses paypal.com only.", "Fake PayPal security alert." },
-
-            // ==================== CALL (20 штук) ====================
             { CH_CALL, "Unknown number", "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.", true, "Nobody legitimate ever needs your SMS code.", "Vishing: SMS code = account takeover." },
             { CH_CALL, "+1 (555) 019-22", "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.", true, "IT support never asks for your password.", "Vishing: password harvesting under a fake pretext." },
             { CH_CALL, "Courier service", "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.", false, "No money, no codes, no personal data requested.", "Legit: plain delivery notification." },
@@ -1116,8 +1119,6 @@ private:
             { CH_CALL, "Utility company", "Your electricity will be shut off in 2 hours unless you pay now.\nWe accept prepaid cards only.", true, "Utility companies don't demand prepaid cards.", "Fake utility shut-off threat." },
             { CH_CALL, "Hotel reservation", "We're calling to confirm your hotel booking.\nPlease verify your credit card details.", false, "Hotels do sometimes call to verify bookings.", "Legit: verify by calling hotel back directly." },
             { CH_CALL, "School nurse", "Hello, this is the school nurse. Your child has a fever.\nPlease come pick them up.", false, "Schools do call parents about sick children.", "Legit: verify by calling school office." },
-
-            // ==================== LINK (20 штук) ====================
             { CH_LINK, "Link found in a message", "http://google.com-safe-login.com/auth", true, "The real domain is 'com-safe-login.com', not google.com.", "Malicious: brand name placed in a subdomain trick." },
             { CH_LINK, "Link found in a message", "https://github.com/user/project", false, "HTTPS + the real github.com domain.", "Safe: legitimate well-known host." },
             { CH_LINK, "Link found in a message", "http://vk-gift.ru/win", true, "Not the real VK domain, 'gift' bait, no HTTPS.", "Malicious: fake giveaway domain." },
@@ -1326,6 +1327,11 @@ private:
         float responseTime = BASE_TIME - timeLeft;
         if (responseTime < player.fastestResponse) player.fastestResponse = (int)responseTime;
 
+        // НОВОЕ: обновляем статистику по типам
+        if (cur.type == CH_EMAIL) player.emailTotal++;
+        else if (cur.type == CH_CALL) player.callTotal++;
+        else if (cur.type == CH_LINK) player.linkTotal++;
+
         if (good) {
             PlaySoundSafe(soundCorrect, "correct");
             player.streak++;
@@ -1334,6 +1340,12 @@ private:
                 player.maxConsecutiveCorrect = player.consecutiveCorrect;
             }
             player.totalCorrectInRun++;
+
+            // НОВОЕ: увеличиваем счётчик правильных по типу
+            if (cur.type == CH_EMAIL) player.emailCorrect++;
+            else if (cur.type == CH_CALL) player.callCorrect++;
+            else if (cur.type == CH_LINK) player.linkCorrect++;
+
             SpawnParticles(500.0f, 300.0f, currentPalette.good, 25, 5.0f);
             SpawnParticles(500.0f, 300.0f, WHITE, 10, 3.0f);
             if (player.combo > 0 && (player.combo + 1) % 5 == 0) {
@@ -1428,6 +1440,56 @@ private:
             state = ST_GAMEOVER;
         }
         else NextRound();
+    }
+
+    // НОВОЕ: отрисовка диаграммы статистики
+    void DrawStatsChart(int startX, int startY, int width, int height) {
+        // Вычисляем проценты
+        float emailPct = player.emailTotal > 0 ? (float)player.emailCorrect / player.emailTotal * 100.0f : 0.0f;
+        float callPct = player.callTotal > 0 ? (float)player.callCorrect / player.callTotal * 100.0f : 0.0f;
+        float linkPct = player.linkTotal > 0 ? (float)player.linkCorrect / player.linkTotal * 100.0f : 0.0f;
+
+        // Функция для определения цвета по проценту
+        auto getColor = [](float pct) -> Color {
+            if (pct >= 70.0f) return Color{ 60, 220, 130, 255 };  // Зелёный
+            else if (pct >= 50.0f) return Color{ 255, 190, 60, 255 };  // Жёлтый
+            else return Color{ 240, 70, 90, 255 };  // Красный
+            };
+
+        // Рисуем 3 столбца
+        int barWidth = width / 4;
+        int spacing = (width - barWidth * 3) / 4;
+        int maxBarHeight = height - 40;
+
+        // Email
+        int emailBarHeight = (int)(maxBarHeight * emailPct / 100.0f);
+        Rectangle emailBar = { (float)(startX + spacing), (float)(startY + maxBarHeight - emailBarHeight),
+                              (float)barWidth, (float)emailBarHeight };
+        DrawRectangleRounded(emailBar, 0.2f, 4, getColor(emailPct));
+        DrawText(TextFormat("%.0f%%", emailPct), (int)emailBar.x + barWidth / 2 - 15, (int)emailBar.y - 20, 16, getColor(emailPct));
+        DrawText("EMAIL", (int)emailBar.x + barWidth / 2 - 20, startY + maxBarHeight + 5, 14, currentPalette.dim);
+        DrawText(TextFormat("(%d/%d)", player.emailCorrect, player.emailTotal),
+            (int)emailBar.x + barWidth / 2 - 20, startY + maxBarHeight + 22, 12, currentPalette.dim);
+
+        // Call
+        int callBarHeight = (int)(maxBarHeight * callPct / 100.0f);
+        Rectangle callBar = { (float)(startX + spacing + barWidth + spacing), (float)(startY + maxBarHeight - callBarHeight),
+                             (float)barWidth, (float)callBarHeight };
+        DrawRectangleRounded(callBar, 0.2f, 4, getColor(callPct));
+        DrawText(TextFormat("%.0f%%", callPct), (int)callBar.x + barWidth / 2 - 15, (int)callBar.y - 20, 16, getColor(callPct));
+        DrawText("CALL", (int)callBar.x + barWidth / 2 - 15, startY + maxBarHeight + 5, 14, currentPalette.dim);
+        DrawText(TextFormat("(%d/%d)", player.callCorrect, player.callTotal),
+            (int)callBar.x + barWidth / 2 - 15, startY + maxBarHeight + 22, 12, currentPalette.dim);
+
+        // Link
+        int linkBarHeight = (int)(maxBarHeight * linkPct / 100.0f);
+        Rectangle linkBar = { (float)(startX + spacing + (barWidth + spacing) * 2), (float)(startY + maxBarHeight - linkBarHeight),
+                             (float)barWidth, (float)linkBarHeight };
+        DrawRectangleRounded(linkBar, 0.2f, 4, getColor(linkPct));
+        DrawText(TextFormat("%.0f%%", linkPct), (int)linkBar.x + barWidth / 2 - 15, (int)linkBar.y - 20, 16, getColor(linkPct));
+        DrawText("LINK", (int)linkBar.x + barWidth / 2 - 15, startY + maxBarHeight + 5, 14, currentPalette.dim);
+        DrawText(TextFormat("(%d/%d)", player.linkCorrect, player.linkTotal),
+            (int)linkBar.x + barWidth / 2 - 15, startY + maxBarHeight + 22, 12, currentPalette.dim);
     }
 
     void DrawChallengeCard() {
@@ -1617,6 +1679,12 @@ private:
         DrawText(TextFormat("Correct:      %d", player.correct), (int)p.x + 60, y, 22, currentPalette.good); y += 36;
         DrawText(TextFormat("Mistakes:     %d", player.wrong), (int)p.x + 60, y, 22, currentPalette.bad); y += 36;
         DrawText(TextFormat("Best combo:   x%d", player.bestCombo), (int)p.x + 60, y, 22, currentPalette.text); y += 44;
+
+        // НОВОЕ: диаграмма статистики
+        DrawText("Accuracy by type:", (int)p.x + 60, y, 18, currentPalette.warn); y += 25;
+        DrawStatsChart((int)p.x + 60, y, (int)p.width - 120, 120);
+        y += 140;
+
         const char* verdict; Color vc;
         if (player.money >= 3500) { verdict = "OUTSTANDING - real security expert!"; vc = currentPalette.good; }
         else if (player.money >= 2000) { verdict = "GOOD JOB - solid awareness."; vc = currentPalette.accent; }
@@ -1629,7 +1697,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.3.1 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.4 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
