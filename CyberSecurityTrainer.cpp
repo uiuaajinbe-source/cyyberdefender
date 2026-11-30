@@ -1,11 +1,10 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.9
+ *  CYBER DEFENDER v1.9.1
  *  C++17 + raylib 4.x / 5.x
- *  NEW: +14 new threat scenarios (41 total)
- *       - Spear phishing, whaling, romance scam
- *       - Cryptocurrency scam, fake charity
- *       - Ransomware, SIM swapping, deepfake
- *       - Fake job offers, malicious extensions
+ *  NEW: Shop system with 5 upgrades
+ *       - Antivirus, Firewall, Spam Filter
+ *       - Time Extension, Double XP
+ *       - Access from menu with [S] key
  **********************************************************************/
 
 #include "raylib.h"
@@ -85,7 +84,7 @@ static ThemePalette currentPalette = THEMES[THEME_DARK];
 //  DATA STRUCTURES
 // ====================================================================
 enum ChallengeType { CH_EMAIL = 0, CH_CALL = 1, CH_LINK = 2 };
-enum GameState { ST_MENU = 0, ST_TUTORIAL, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER, ST_BLITZ, ST_BLITZ_RESULT };
+enum GameState { ST_MENU = 0, ST_TUTORIAL, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER, ST_BLITZ, ST_BLITZ_RESULT, ST_SHOP };
 
 struct Challenge {
     ChallengeType type = CH_EMAIL;
@@ -107,6 +106,16 @@ struct Rank { int threshold; const char* name; };
 static const std::vector<Rank> RANKS = {
     {    0, "ROOKIE"   }, {  100, "AMATEUR"  }, {  300, "EXPERT"   },
     {  600, "MASTER"   }, { 1000, "LEGEND"   }
+};
+
+// ====================================================================
+//  SHOP UPGRADES
+// ====================================================================
+struct Upgrade {
+    std::string name;
+    std::string description;
+    int cost;
+    bool owned;
 };
 
 // ====================================================================
@@ -182,15 +191,22 @@ struct SaveData {
     int perfectGames = 0;
     bool konamiUnlocked = false;
     int blitzHighScore = 0;
+    std::vector<bool> upgradesOwned;  // НОВОЕ: купленные улучшения
 };
 
 static SaveData LoadSave() {
     SaveData data;
+    data.upgradesOwned.resize(5, false);  // 5 улучшений
     std::ifstream f("save.dat");
     if (f.is_open()) {
         f >> data.bestMoney >> data.bestRank >> data.expertUnlocked
             >> data.tutorialCompleted >> data.currentTheme >> data.perfectGames
             >> data.konamiUnlocked >> data.blitzHighScore;
+        for (int i = 0; i < 5; i++) {
+            int owned;
+            f >> owned;
+            data.upgradesOwned[i] = (owned == 1);
+        }
         f.close();
     }
     return data;
@@ -203,6 +219,9 @@ static void SaveGame(const SaveData& data) {
             << data.expertUnlocked << "\n" << data.tutorialCompleted << "\n"
             << data.currentTheme << "\n" << data.perfectGames << "\n"
             << data.konamiUnlocked << "\n" << data.blitzHighScore << "\n";
+        for (int i = 0; i < 5; i++) {
+            f << (data.upgradesOwned[i] ? 1 : 0) << "\n";
+        }
         f.close();
     }
 }
@@ -256,6 +275,15 @@ public:
         soundsLoaded = true;
         Reset();
         HideCursor();
+
+        // Инициализация улучшений
+        upgrades = {
+            { "ANTIVIRUS", "Auto-blocks trojans", 500, saveData.upgradesOwned[0] },
+            { "FIREWALL", "Saves 25 HP on mistake", 800, saveData.upgradesOwned[1] },
+            { "SPAM FILTER", "Shows hint for phishing", 600, saveData.upgradesOwned[2] },
+            { "TIME EXTENSION", "+3 seconds per round", 400, saveData.upgradesOwned[3] },
+            { "DOUBLE XP", "x2 XP on correct answers", 1000, saveData.upgradesOwned[4] }
+        };
     }
 
     ~Game() {
@@ -465,12 +493,28 @@ public:
             }
             if (IsKeyPressed(KEY_U)) { state = ST_TUTORIAL; tutorialSlide = 0; PlaySoundSafe(soundClick); }
             if (IsKeyPressed(KEY_B)) StartBlitz();
+            if (IsKeyPressed(KEY_S)) { state = ST_SHOP; PlaySoundSafe(soundClick); }  // НОВОЕ: магазин
             if (IsKeyPressed(KEY_E) && saveData.expertUnlocked) { isExpertMode = true; StartRun(); }
             if (IsKeyPressed(KEY_T)) {
                 saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size();
                 ApplyTheme(saveData.currentTheme);
                 SaveGame(saveData);
                 PlaySoundSafe(soundClick);
+            }
+            return;
+        }
+
+        // НОВОЕ: обработка магазина
+        if (state == ST_SHOP) {
+            if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_M)) {
+                state = ST_MENU;
+                PlaySoundSafe(soundClick);
+            }
+            // Обработка покупок (клавиши 1-5)
+            for (int i = 0; i < 5; i++) {
+                if (IsKeyPressed(KEY_ONE + i)) {
+                    BuyUpgrade(i);
+                }
             }
             return;
         }
@@ -538,6 +582,7 @@ public:
         ClearBackground(currentPalette.bg);
         if (state == ST_MENU) { DrawMenu(); DrawCustomCursor(); return; }
         if (state == ST_TUTORIAL) { DrawTutorial(); DrawCustomCursor(); return; }
+        if (state == ST_SHOP) { DrawShop(); DrawCustomCursor(); return; }  // НОВОЕ
         if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); DrawCustomCursor(); return; }
         if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); DrawCustomCursor(); return; }
 
@@ -575,6 +620,7 @@ private:
     std::vector<Challenge> challenges;
     std::vector<RandomEvent> events;
     std::vector<Particle>  particles;
+    std::vector<Upgrade>   upgrades;  // НОВОЕ: улучшения
     std::mt19937           rng;
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
@@ -586,6 +632,31 @@ private:
     Vector2 cursorPos = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
     Vector2 cursorTarget = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
     float cursorClickAnim = 0.0f;
+
+    // НОВОЕ: покупка улучшения
+    void BuyUpgrade(int index) {
+        if (index < 0 || index >= (int)upgrades.size()) return;
+        Upgrade& upg = upgrades[index];
+        if (upg.owned) {
+            banner = "ALREADY OWNED!";
+            bannerTimer = 2.0f;
+            return;
+        }
+        if (player.money < upg.cost) {
+            banner = "NOT ENOUGH MONEY!";
+            bannerTimer = 2.0f;
+            PlaySoundSafe(soundWrong);
+            return;
+        }
+        player.money -= upg.cost;
+        upg.owned = true;
+        saveData.upgradesOwned[index] = true;
+        SaveGame(saveData);
+        banner = "PURCHASED: " + upg.name + "!";
+        bannerTimer = 3.0f;
+        PlaySoundSafe(soundAchievement);
+        SpawnParticles(500.0f, 300.0f, currentPalette.good, 30, 6.0f);
+    }
 
     void CheckKonamiCode() {
         if (IsKeyPressed(KEY_UP)) { if (konamiIndex == 0 || konamiIndex == 1) konamiIndex++; else konamiIndex = 0; }
@@ -677,7 +748,6 @@ private:
 
     void LoadData() {
         challenges = {
-            // ==================== EMAIL (15 штук) ====================
             { CH_EMAIL, "support@steam-help.ru", "Your Steam account has been locked!\nConfirm your identity here: http://steam-login.xyz/verify", true, "The domain 'steam-login.xyz' is not owned by Steam.", "Phishing: fake domain + fake urgency." },
             { CH_EMAIL, "boss@company.com", "Hi! Project call tomorrow at 3 PM.\nThe invite is already in your calendar.", false, "Internal company domain, no credential request.", "Legit: normal work message from an internal address." },
             { CH_EMAIL, "noreply@lottery-intl.com", "CONGRATULATIONS! You won an iPhone 15!\nClaim your prize: http://prize-win.net/claim", true, "You never entered any lottery. Free prize = bait.", "Phishing: classic 'you won a prize' scam." },
@@ -688,14 +758,11 @@ private:
             { CH_EMAIL, "hr@yourcompany.com", "Please review the updated remote work policy.\nDocument attached as PDF.", false, "Internal HR domain, expected HR communication.", "Legit: routine HR announcement." },
             { CH_EMAIL, "invoices@amaz0n-orders.com", "Your order #78231 was charged $1,299.\nIf this wasn't you, call our support: +1-800-555-0199", true, "Domain 'amaz0n-orders.com' uses zero instead of 'o'.", "Phishing: typosquatting of Amazon domain." },
             { CH_EMAIL, "security@linkedin.com", "Someone viewed your profile 5 times today.\nSee who it was: https://linkedin.com/viewers", false, "Real linkedin.com domain, no data requested.", "Legit: standard LinkedIn notification." },
-            // НОВЫЕ EMAIL
             { CH_EMAIL, "recruiter@top-jobs.com", "We found your profile! $150k/year remote position.\nClick to apply: http://top-jobs-apply.ru/submit", true, "Unsolicited job offer with suspicious domain.", "Fake job offer: too good to be true salary." },
             { CH_EMAIL, "charity@help-children.org", "URGENT: Children need your help!\nDonate $50 now: http://help-children-donate.com", true, "Emotional manipulation + urgent donation request.", "Fake charity: verify before donating." },
             { CH_EMAIL, "crypto@bitcoin-invest.pro", "Guaranteed 300% returns in 30 days!\nInvest now: http://bitcoin-invest.pro/deposit", true, "Guaranteed high returns = classic scam.", "Cryptocurrency scam: no guaranteed returns exist." },
             { CH_EMAIL, "friend@facebook.com", "Hey! Check out this video of you!\nhttp://facebook-video-watch.ru/play", true, "Friends don't send suspicious links via email.", "Social engineering: fake friend message." },
             { CH_EMAIL, "admin@university.edu", "Your tuition payment is overdue.\nPay immediately to avoid suspension: http://university-pay.ru", true, "Universities use official .edu domains.", "Fake university: check official portal." },
-
-            // ==================== CALL (11 штук) ====================
             { CH_CALL, "Unknown number", "Hello, this is your bank's security department.\nWe see a suspicious transfer. Read me the code from the SMS.", true, "Nobody legitimate ever needs your SMS code.", "Vishing: SMS code = account takeover." },
             { CH_CALL, "+1 (555) 019-22", "Hi, I'm Ivan from IT support.\nDictate your mail password, I need to fix your account.", true, "IT support never asks for your password.", "Vishing: password harvesting under a fake pretext." },
             { CH_CALL, "Courier service", "Hello, this is delivery. Order #4521.\nThe courier arrives in about 30 minutes.", false, "No money, no codes, no personal data requested.", "Legit: plain delivery notification." },
@@ -703,13 +770,10 @@ private:
             { CH_CALL, "+1-800-MICROSOFT", "This is Microsoft Support. We detected a virus on your PC.\nPlease download AnyDesk so we can fix it remotely.", true, "Microsoft never calls users proactively.", "Tech support scam: remote access tool = full PC takeover." },
             { CH_CALL, "IRS Tax Department", "You owe $4,800 in unpaid taxes.\nPay immediately with a prepaid Visa card or we will freeze your accounts.", true, "IRS never demands payment by prepaid card.", "Government impersonation scam." },
             { CH_CALL, "Your doctor's office", "Hello, this is Dr. Smith's clinic.\nYour prescription is ready. Please confirm your date of birth and insurance number.", false, "Clinics do verify patient identity by phone.", "Legit: routine medical call (verify by calling back)." },
-            // НОВЫЕ CALL
             { CH_CALL, "Romance scammer", "I love you so much! I'm stuck abroad.\nPlease send $5000 for my flight ticket.", true, "Online romance + urgent money request = scam.", "Romance scam: never send money to online partners." },
             { CH_CALL, "Fake lawyer", "You've been selected for a $50,000 lawsuit settlement!\nPay $500 processing fee to claim it.", true, "You must pay to receive money = scam.", "Advance fee fraud: never pay to claim prizes." },
             { CH_CALL, "Tech support (new)", "Your computer is sending viruses to other PCs!\nWe need remote access to fix it immediately.", true, "Unsolicited tech support calls are always scams.", "Tech support scam: hang up and call official support." },
             { CH_CALL, "SIM swap attempt", "Hello, this is your mobile carrier.\nWe need to verify your account. What's your birth date and SSN?", true, "Carriers don't ask for SSN over the phone.", "SIM swapping: never give personal info to callers." },
-
-            // ==================== LINK (15 штук) ====================
             { CH_LINK, "Link found in a message", "http://google.com-safe-login.com/auth", true, "The real domain is 'com-safe-login.com', not google.com.", "Malicious: brand name placed in a subdomain trick." },
             { CH_LINK, "Link found in a message", "https://github.com/user/project", false, "HTTPS + the real github.com domain.", "Safe: legitimate well-known host." },
             { CH_LINK, "Link found in a message", "http://vk-gift.ru/win", true, "Not the real VK domain, 'gift' bait, no HTTPS.", "Malicious: fake giveaway domain." },
@@ -720,7 +784,6 @@ private:
             { CH_LINK, "Link in a news article", "https://www.bbc.com/news/world-65432100", false, "Real bbc.com domain, HTTPS, expected news URL.", "Safe: legitimate news source." },
             { CH_LINK, "SMS from 'DHL'", "http://dhl-parcel-fee.ru/pay?track=RU9921", true, "Real DHL uses dhl.com, not dhl-parcel-fee.ru.", "Smishing: SMS with malicious payment link." },
             { CH_LINK, "Link in a job posting", "https://drive.google.com/file/d/1AbC.../view", false, "Real Google Drive share link, HTTPS.", "Safe: standard file sharing (still verify the sender)." },
-            // НОВЫЕ LINK
             { CH_LINK, "Fake WiFi hotspot", "http://free-airport-wifi.com/login", true, "Free WiFi login pages can steal credentials.", "Fake WiFi: use mobile data or VPN instead." },
             { CH_LINK, "Malicious browser extension", "https://chrome-extension-free-tools.com/install", true, "Only install extensions from official Chrome Web Store.", "Malicious extension: steals browsing data." },
             { CH_LINK, "Ransomware link", "http://free-movie-download.ru/get.exe", true, "Free movie downloads often contain ransomware.", "Ransomware: encrypts your files and demands payment." },
@@ -786,6 +849,55 @@ private:
         Rectangle btnSkip = { 600.0f, btnY, 200.0f, 50.0f };
         if (DrawButton(btnSkip, "SKIP [S]", currentPalette.bad, true, "")) { saveData.tutorialCompleted = true; SaveGame(saveData); state = ST_MENU; }
         DrawTextCentered("LEFT/RIGHT to navigate  |  ENTER to continue  |  S to skip  |  ESC to exit", SCREEN_W / 2, 670, 16, currentPalette.dim);
+    }
+
+    // НОВОЕ: экран магазина
+    void DrawShop() {
+        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, currentPalette.bg);
+
+        // Заголовок
+        DrawTextCentered("UPGRADE SHOP", SCREEN_W / 2, 40, 48, currentPalette.accent);
+        DrawTextCentered("Spend your money on permanent upgrades", SCREEN_W / 2, 95, 20, currentPalette.dim);
+
+        // Баланс
+        DrawTextCentered(TextFormat("YOUR MONEY: $%d", player.money), SCREEN_W / 2, 130, 26, currentPalette.good);
+
+        // Список улучшений
+        int startY = 180;
+        int itemHeight = 90;
+        int spacing = 10;
+
+        for (int i = 0; i < (int)upgrades.size(); i++) {
+            const Upgrade& upg = upgrades[i];
+            int y = startY + i * (itemHeight + spacing);
+
+            // Фон карточки
+            Rectangle card = { 100.0f, (float)y, (float)SCREEN_W - 200, (float)itemHeight };
+            Color cardColor = upg.owned ? Color{ 40, 60, 40, 255 } : currentPalette.panel;
+            DrawPanel(card, cardColor, currentPalette.panel2);
+
+            // Номер
+            DrawText(TextFormat("[%d]", i + 1), (int)card.x + 20, (int)card.y + 20, 24, currentPalette.dim);
+
+            // Название
+            Color nameColor = upg.owned ? currentPalette.good : currentPalette.text;
+            DrawText(upg.name.c_str(), (int)card.x + 60, (int)card.y + 20, 24, nameColor);
+
+            // Описание
+            DrawText(upg.description.c_str(), (int)card.x + 60, (int)card.y + 50, 16, currentPalette.dim);
+
+            // Цена или статус
+            if (upg.owned) {
+                DrawText("OWNED", (int)card.x + card.width - 120, (int)card.y + 35, 22, currentPalette.good);
+            }
+            else {
+                Color priceColor = player.money >= upg.cost ? currentPalette.good : currentPalette.bad;
+                DrawText(TextFormat("$%d", upg.cost), (int)card.x + card.width - 120, (int)card.y + 35, 22, priceColor);
+            }
+        }
+
+        // Инструкции
+        DrawTextCentered("Press [1-5] to buy  |  [ESC] or [M] to return", SCREEN_W / 2, SCREEN_H - 50, 18, currentPalette.dim);
     }
 
     void StartRun() { Reset(); state = ST_PLAY; NextRound(); }
@@ -1120,18 +1232,19 @@ private:
         DrawWrappedText("Ranks: ROOKIE > AMATEUR > EXPERT > MASTER > LEGEND", (int)p.x + 30, y + 6, (int)p.width - 60, 18, currentPalette.dim);
         DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 505, 26, currentPalette.good);
         DrawTextCentered("PRESS [B] FOR BLITZ MODE (60 sec)", SCREEN_W / 2, 540, 22, currentPalette.accent);
-        DrawTextCentered("PRESS [U] FOR TUTORIAL", SCREEN_W / 2, 570, 22, currentPalette.warn);
-        if (saveData.expertUnlocked) DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 600, 22, currentPalette.warn);
-        else DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 600, 16, currentPalette.dim);
-        DrawTextCentered(TextFormat("THEME: %s [T to switch]", THEMES[saveData.currentTheme].name.c_str()), SCREEN_W / 2, 630, 18, currentPalette.accent);
-        if (saveData.konamiUnlocked) DrawTextCentered("KONAMI CODE: UNLOCKED", SCREEN_W / 2, 655, 14, currentPalette.warn);
-        DrawTextCentered("ESC - quit", SCREEN_W / 2, 680, 16, currentPalette.dim);
+        DrawTextCentered("PRESS [S] FOR SHOP", SCREEN_W / 2, 570, 22, currentPalette.warn);  // НОВОЕ
+        DrawTextCentered("PRESS [U] FOR TUTORIAL", SCREEN_W / 2, 600, 22, currentPalette.warn);
+        if (saveData.expertUnlocked) DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 630, 22, currentPalette.warn);
+        else DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 630, 16, currentPalette.dim);
+        DrawTextCentered(TextFormat("THEME: %s [T to switch]", THEMES[saveData.currentTheme].name.c_str()), SCREEN_W / 2, 655, 18, currentPalette.accent);
+        if (saveData.konamiUnlocked) DrawTextCentered("KONAMI CODE: UNLOCKED", SCREEN_W / 2, 675, 14, currentPalette.warn);
+        DrawTextCentered("ESC - quit", SCREEN_W / 2, 690, 16, currentPalette.dim);
     }
 };
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.9 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.9.1 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
