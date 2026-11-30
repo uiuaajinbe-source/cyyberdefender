@@ -1,9 +1,9 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.5
+ *  CYBER DEFENDER v1.5.1
  *  C++17 + raylib 4.x / 5.x
- *  NEW: 5 UI themes (Dark, Sunset, Ocean, Matrix, Halloween)
- *       - Press [T] in menu to switch themes
- *       - Theme saved to save.dat
+ *  NEW: Perfect Games counter (0 mistakes run)
+ *       - Saved to save.dat
+ *       - Displayed in Menu & Game Over screen
  **********************************************************************/
 
 #include "raylib.h"
@@ -35,16 +35,7 @@ enum Theme { THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALL
 
 struct ThemePalette {
     std::string name;
-    Color bg;
-    Color panel;
-    Color panel2;
-    Color accent;
-    Color good;
-    Color bad;
-    Color warn;
-    Color text;
-    Color dim;
-    Color hp;
+    Color bg, panel, panel2, accent, good, bad, warn, text, dim, hp;
 };
 
 static const std::vector<ThemePalette> THEMES = {
@@ -74,7 +65,6 @@ static const std::vector<ThemePalette> THEMES = {
       { 255,  50,   0, 255 } }
 };
 
-// Глобальная палитра (меняется при смене темы)
 static ThemePalette currentPalette = THEMES[THEME_DARK];
 
 // ====================================================================
@@ -191,14 +181,16 @@ struct SaveData {
     std::string bestRank = "ROOKIE";
     bool expertUnlocked = false;
     bool tutorialCompleted = false;
-    int currentTheme = THEME_DARK;  // НОВОЕ: индекс темы
+    int currentTheme = THEME_DARK;
+    int perfectGames = 0;  // НОВОЕ: счетчик идеальных игр
 };
 
 static SaveData LoadSave() {
     SaveData data;
     std::ifstream f("save.dat");
     if (f.is_open()) {
-        f >> data.bestMoney >> data.bestRank >> data.expertUnlocked >> data.tutorialCompleted >> data.currentTheme;
+        f >> data.bestMoney >> data.bestRank >> data.expertUnlocked
+            >> data.tutorialCompleted >> data.currentTheme >> data.perfectGames;
         f.close();
     }
     return data;
@@ -211,7 +203,8 @@ static void SaveGame(const SaveData& data) {
             << data.bestRank << "\n"
             << data.expertUnlocked << "\n"
             << data.tutorialCompleted << "\n"
-            << data.currentTheme << "\n";
+            << data.currentTheme << "\n"
+            << data.perfectGames << "\n";
         f.close();
     }
 }
@@ -281,8 +274,6 @@ public:
         LoadData();
         rng.seed(std::random_device{}());
         saveData = LoadSave();
-
-        // Применяем сохранённую тему
         ApplyTheme(saveData.currentTheme);
 
         InitAudioDevice();
@@ -350,7 +341,6 @@ public:
                 isExpertMode = true;
                 StartRun();
             }
-            // Переключение темы
             if (IsKeyPressed(KEY_T)) {
                 saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size();
                 ApplyTheme(saveData.currentTheme);
@@ -609,7 +599,6 @@ private:
 
     void DrawTutorial() {
         DrawRectangle(0, 0, SCREEN_W, SCREEN_H, currentPalette.bg);
-
         DrawTextCentered("TUTORIAL - CYBER THREAT BASICS", SCREEN_W / 2, 30, 36, currentPalette.accent);
         DrawTextCentered(TextFormat("Slide %d of 3", tutorialSlide + 1), SCREEN_W / 2, 75, 20, currentPalette.dim);
 
@@ -628,10 +617,8 @@ private:
         if (tutorialSlide == 0) {
             DrawText("1. PHISHING EMAILS", contentX, contentY, 32, currentPalette.accent);
             contentY += 50;
-
             DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn);
             contentY += 35;
-
             std::vector<std::string> flags = {
                 "Urgent language: 'ACT NOW!', 'Your account will be locked!'",
                 "Fake sender domain: bank-secure.ru instead of bank.com",
@@ -643,7 +630,6 @@ private:
                 DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text);
                 contentY += 28;
             }
-
             contentY += 20;
             DrawText("Example of a phishing email:", contentX, contentY, 20, currentPalette.bad);
             contentY += 30;
@@ -657,10 +643,8 @@ private:
         else if (tutorialSlide == 1) {
             DrawText("2. VISHING (PHONE SCAMS)", contentX, contentY, 32, currentPalette.warn);
             contentY += 50;
-
             DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn);
             contentY += 35;
-
             std::vector<std::string> flags = {
                 "Caller asks for SMS codes or passwords",
                 "Pressure: 'Do it NOW or your account will be frozen'",
@@ -672,7 +656,6 @@ private:
                 DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text);
                 contentY += 28;
             }
-
             contentY += 20;
             DrawText("Example of a scam call:", contentX, contentY, 20, currentPalette.bad);
             contentY += 30;
@@ -686,10 +669,8 @@ private:
         else if (tutorialSlide == 2) {
             DrawText("3. MALICIOUS LINKS", contentX, contentY, 32, currentPalette.good);
             contentY += 50;
-
             DrawText("What to look for:", contentX, contentY, 22, currentPalette.warn);
             contentY += 35;
-
             std::vector<std::string> flags = {
                 "Typosquatting: amaz0n.com (zero instead of 'o')",
                 "Subdomain tricks: google.com.evil-site.ru",
@@ -701,7 +682,6 @@ private:
                 DrawText(("> " + flag).c_str(), contentX + 10, contentY, 18, currentPalette.text);
                 contentY += 28;
             }
-
             contentY += 20;
             DrawText("Example of a malicious link:", contentX, contentY, 20, currentPalette.bad);
             contentY += 30;
@@ -897,13 +877,18 @@ private:
 
     void AdvanceAfterFeedback() {
         if (bankrupt || round >= MAX_ROUNDS) {
+            // Проверка на Perfect Game (ноль ошибок)
+            if (player.wrong == 0 && round == MAX_ROUNDS) {
+                saveData.perfectGames++;
+                PlaySoundSafe(soundAchievement);
+            }
+
             if (player.money > saveData.bestMoney) {
                 saveData.bestMoney = player.money;
                 saveData.bestRank = player.RankName();
                 if (!isExpertMode) saveData.expertUnlocked = true;
-                SaveGame(saveData);
-                PlaySoundSafe(soundAchievement);
             }
+            SaveGame(saveData);
             state = ST_GAMEOVER;
         }
         else {
@@ -1074,6 +1059,13 @@ private:
         DrawText(TextFormat("Experience:   %d XP", player.xp), (int)p.x + 60, y, 22, currentPalette.text); y += 36;
         DrawText(TextFormat("Level:        %d", player.level), (int)p.x + 60, y, 22, currentPalette.text); y += 36;
         DrawText(TextFormat("Final rank:   %s", player.RankName().c_str()), (int)p.x + 60, y, 22, currentPalette.warn); y += 36;
+
+        // PERFECT GAME INDICATOR
+        if (player.wrong == 0 && round == MAX_ROUNDS) {
+            DrawText("PERFECT GAME! No mistakes!", (int)p.x + 60, y, 24, currentPalette.accent);
+            y += 36;
+        }
+
         DrawText(TextFormat("Correct:      %d", player.correct), (int)p.x + 60, y, 22, currentPalette.good); y += 36;
         DrawText(TextFormat("Mistakes:     %d", player.wrong), (int)p.x + 60, y, 22, currentPalette.bad);  y += 36;
         DrawText(TextFormat("Best combo:   x%d", player.bestCombo), (int)p.x + 60, y, 22, currentPalette.text); y += 44;
@@ -1097,6 +1089,12 @@ private:
         if (saveData.bestMoney > 0) {
             DrawTextCentered(TextFormat("BEST: $%d  |  RANK: %s", saveData.bestMoney, saveData.bestRank.c_str()),
                 SCREEN_W / 2, 185, 18, currentPalette.warn);
+        }
+
+        // PERFECT GAMES DISPLAY IN MENU
+        if (saveData.perfectGames > 0) {
+            DrawTextCentered(TextFormat("PERFECT GAMES: %d", saveData.perfectGames),
+                SCREEN_W / 2, 205, 18, currentPalette.accent);
         }
 
         Rectangle p = { 200.0f, 210.0f, 600.0f, 260.0f };
@@ -1130,7 +1128,6 @@ private:
             DrawTextCentered("[TUTORIAL will start on first play]", SCREEN_W / 2, 590, 16, currentPalette.warn);
         }
 
-        // Отображение текущей темы
         DrawTextCentered(TextFormat("THEME: %s [T to switch]", THEMES[saveData.currentTheme].name.c_str()),
             SCREEN_W / 2, 620, 18, currentPalette.accent);
 
@@ -1144,7 +1141,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5.1 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
