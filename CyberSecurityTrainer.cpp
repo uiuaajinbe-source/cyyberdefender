@@ -1,10 +1,10 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.7
+ *  CYBER DEFENDER v1.7.1
  *  C++17 + raylib 4.x / 5.x
- *  NEW: Animated particle system on correct answers
- *       - Green burst on correct answer
- *       - Gold firework on combo x5
- *       - Particles work in both Normal and Blitz modes
+ *  NEW: Card appearance animation (slide + fade)
+ *       - Cards slide in from right with fade
+ *       - Buttons appear with cascade delay
+ *       - Works in both Normal and Blitz modes
  **********************************************************************/
 
 #include "raylib.h"
@@ -29,26 +29,21 @@ static const int   TUTORIAL_HINTS = 5;
 static const int   MAX_INTEGRITY = 100;
 static const int   EVENT_CHANCE = 35;
 static const float BLITZ_TIME = 60.0f;
-static const int   MAX_PARTICLES = 500;  // Лимит частиц для производительности
+static const int   MAX_PARTICLES = 500;
+static const float CARD_ANIM_DURATION = 0.4f;  // Длительность анимации карточки (сек)
 
 // ====================================================================
 //  PARTICLE SYSTEM
 // ====================================================================
 struct Particle {
-    float x = 0, y = 0;
-    float vx = 0, vy = 0;
-    float life = 0;
-    float maxLife = 0;
-    float size = 0;
+    float x = 0, y = 0, vx = 0, vy = 0, life = 0, maxLife = 0, size = 0;
     Color color = WHITE;
 };
 
 // ====================================================================
 //  THEME SYSTEM & PALETTES
 // ====================================================================
-enum Theme {
-    THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALLOWEEN, THEME_GOLD
-};
+enum Theme { THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALLOWEEN, THEME_GOLD };
 
 struct ThemePalette {
     std::string name;
@@ -107,7 +102,6 @@ struct RandomEvent {
 };
 
 struct Rank { int threshold; const char* name; };
-
 static const std::vector<Rank> RANKS = {
     {    0, "ROOKIE"   }, {  100, "AMATEUR"  }, {  300, "EXPERT"   },
     {  600, "MASTER"   }, { 1000, "LEGEND"   }
@@ -134,7 +128,6 @@ static int DrawWrappedText(const std::string& text, int x, int y, int maxWidth, 
         else tmp += c;
     }
     paragraphs.push_back(tmp);
-
     int curY = y;
     for (const std::string& p : paragraphs) {
         std::istringstream iss(p);
@@ -146,9 +139,7 @@ static int DrawWrappedText(const std::string& text, int x, int y, int maxWidth, 
                 curY += size + 6;
                 line = word;
             }
-            else {
-                line = test;
-            }
+            else { line = test; }
         }
         DrawText(line.c_str(), x, curY, size, col);
         curY += size + 6;
@@ -215,9 +206,7 @@ static void SaveGame(const SaveData& data) {
 }
 
 static void ApplyTheme(int themeIndex) {
-    if (themeIndex >= 0 && themeIndex < (int)THEMES.size()) {
-        currentPalette = THEMES[themeIndex];
-    }
+    if (themeIndex >= 0 && themeIndex < (int)THEMES.size()) currentPalette = THEMES[themeIndex];
 }
 
 // ====================================================================
@@ -228,7 +217,6 @@ public:
     int money = START_MONEY, integrity = MAX_INTEGRITY, xp = 0, level = 1;
     int hints = START_HINTS, combo = 0, bestCombo = 0, multiplier = 1;
     int correct = 0, wrong = 0, streak = 0;
-
     std::string RankName() const {
         std::string name = RANKS[0].name;
         for (const Rank& r : RANKS) if (xp >= r.threshold) name = r.name;
@@ -257,7 +245,6 @@ public:
         rng.seed(std::random_device{}());
         saveData = LoadSave();
         ApplyTheme(saveData.currentTheme);
-
         InitAudioDevice();
         soundCorrect = LoadSound("correct.wav");
         soundWrong = LoadSound("wrong.wav");
@@ -291,7 +278,10 @@ public:
         feedbackLines.clear(); feedbackGood = false; feedbackTitle.clear();
         bankrupt = false; isExpertMode = false; tutorialSlide = 0; konamiIndex = 0;
         blitzTimeLeft = BLITZ_TIME; blitzScore = 0;
-        particles.clear();  // Очистка частиц
+        particles.clear();
+        cardAnimProgress = 1.0f;  // НОВОЕ: карточка сразу видна в меню
+        cardAnimActive = false;
+        buttonsAnimProgress = 1.0f;
     }
 
     // ====================================================================
@@ -300,13 +290,11 @@ public:
     void SpawnParticles(float x, float y, Color color, int count, float speed = 5.0f) {
         for (int i = 0; i < count && (int)particles.size() < MAX_PARTICLES; i++) {
             Particle p;
-            p.x = x;
-            p.y = y;
-            // Случайное направление разлёта
+            p.x = x; p.y = y;
             float angle = (float)rand() / RAND_MAX * 2.0f * 3.14159f;
             float vel = speed * (0.5f + (float)rand() / RAND_MAX * 0.5f);
             p.vx = cos(angle) * vel;
-            p.vy = sin(angle) * vel - 2.0f;  // Чуть вверх
+            p.vy = sin(angle) * vel - 2.0f;
             p.life = 1.0f;
             p.maxLife = 0.8f + (float)rand() / RAND_MAX * 0.6f;
             p.size = 3.0f + (float)rand() / RAND_MAX * 4.0f;
@@ -318,14 +306,10 @@ public:
     void UpdateParticles() {
         for (int i = (int)particles.size() - 1; i >= 0; i--) {
             Particle& p = particles[i];
-            p.x += p.vx;
-            p.y += p.vy;
-            p.vy += 0.15f;  // Гравитация
-            p.vx *= 0.98f;  // Трение
-            p.life -= 1.0f / (p.maxLife * 60.0f);  // Затухание
-            if (p.life <= 0.0f) {
-                particles.erase(particles.begin() + i);
-            }
+            p.x += p.vx; p.y += p.vy;
+            p.vy += 0.15f; p.vx *= 0.98f;
+            p.life -= 1.0f / (p.maxLife * 60.0f);
+            if (p.life <= 0.0f) particles.erase(particles.begin() + i);
         }
     }
 
@@ -333,10 +317,40 @@ public:
         for (const Particle& p : particles) {
             if (p.life <= 0.0f) continue;
             Color c = p.color;
-            c.a = (unsigned char)(c.a * p.life);  // Fade out
-            float s = p.size * p.life;  // Уменьшение размера
+            c.a = (unsigned char)(c.a * p.life);
+            float s = p.size * p.life;
             DrawRectangle((int)(p.x - s / 2), (int)(p.y - s / 2), (int)s, (int)s, c);
         }
+    }
+
+    // ====================================================================
+    //  CARD ANIMATION (НОВОЕ)
+    // ====================================================================
+    void StartCardAnimation() {
+        cardAnimProgress = 0.0f;
+        cardAnimActive = true;
+        buttonsAnimProgress = 0.0f;
+    }
+
+    void UpdateCardAnimation(float dt) {
+        if (cardAnimActive) {
+            cardAnimProgress += dt / CARD_ANIM_DURATION;
+            if (cardAnimProgress >= 1.0f) {
+                cardAnimProgress = 1.0f;
+                cardAnimActive = false;
+            }
+        }
+        // Кнопки появляются с задержкой (каскад)
+        if (cardAnimProgress > 0.5f) {
+            buttonsAnimProgress += dt / (CARD_ANIM_DURATION * 0.5f);
+            if (buttonsAnimProgress > 1.0f) buttonsAnimProgress = 1.0f;
+        }
+    }
+
+    // Easing function (ease-out cubic) для плавности
+    float EaseOutCubic(float t) {
+        float t1 = t - 1.0f;
+        return t1 * t1 * t1 + 1.0f;
     }
 
     // ====================================================================
@@ -346,7 +360,8 @@ public:
         float dt = GetFrameTime();
         if (bannerTimer > 0.0f) bannerTimer -= dt;
         if (glitchTimer > 0.0f) glitchTimer -= dt;
-        UpdateParticles();  // Обновляем частицы каждый кадр
+        UpdateParticles();
+        UpdateCardAnimation(dt);  // НОВОЕ: обновляем анимацию карточки
 
         if (state == ST_MENU) {
             CheckKonamiCode();
@@ -370,6 +385,8 @@ public:
             blitzTimeLeft -= dt;
             if (blitzTimeLeft <= 0.0f) { blitzTimeLeft = 0.0f; EndBlitz(); return; }
             if (IsKeyPressed(KEY_ESCAPE)) { EndBlitz(); return; }
+            // Блокируем ввод пока карточка анимируется
+            if (cardAnimActive) return;
             if (IsKeyPressed(KEY_ONE))   ResolveBlitz(true);
             if (IsKeyPressed(KEY_TWO))   ResolveBlitz(false);
             if (IsKeyPressed(KEY_H) || IsKeyPressed(KEY_THREE)) UseHint();
@@ -410,6 +427,13 @@ public:
             return;
         }
 
+        // Блокируем ввод пока карточка анимируется
+        if (cardAnimActive) {
+            timeLeft -= dt;
+            if (timeLeft <= 0.0f) { timeLeft = 0.0f; OnTimeout(); }
+            return;
+        }
+
         timeLeft -= dt;
         if (timeLeft <= 0.0f) { timeLeft = 0.0f; OnTimeout(); return; }
 
@@ -420,7 +444,6 @@ public:
 
     void Draw() {
         ClearBackground(currentPalette.bg);
-
         if (state == ST_MENU) { DrawMenu(); return; }
         if (state == ST_TUTORIAL) { DrawTutorial(); return; }
         if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); return; }
@@ -428,8 +451,8 @@ public:
 
         DrawHUD();
         DrawTimerBar();
-        DrawChallengeCard();
-        DrawButtons();
+        DrawChallengeCard();  // Карточка с анимацией
+        DrawButtons();        // Кнопки с каскадной анимацией
         DrawBanner();
         DrawFooter();
 
@@ -437,7 +460,7 @@ public:
         if (state == ST_FEEDBACK) DrawFeedback();
         if (state == ST_GAMEOVER) DrawGameOver();
 
-        RenderParticles();  // Рисуем частицы поверх всего
+        RenderParticles();
     }
 
 private:
@@ -458,10 +481,15 @@ private:
     Challenge              cur;
     std::vector<Challenge> challenges;
     std::vector<RandomEvent> events;
-    std::vector<Particle>  particles;  // НОВОЕ: массив частиц
+    std::vector<Particle>  particles;
     std::mt19937           rng;
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
+
+    // НОВОЕ: поля для анимации карточки
+    float cardAnimProgress = 1.0f;      // 0.0 = невидима, 1.0 = полностью видна
+    bool  cardAnimActive = false;
+    float buttonsAnimProgress = 1.0f;   // Для каскадного появления кнопок
 
     void CheckKonamiCode() {
         if (IsKeyPressed(KEY_UP)) { if (konamiIndex == 0 || konamiIndex == 1) konamiIndex++; else konamiIndex = 0; }
@@ -485,7 +513,6 @@ private:
             PlaySoundSafe(soundAchievement);
             saveData.currentTheme = THEME_GOLD;
             ApplyTheme(THEME_GOLD);
-            // Фейерверк при Konami!
             for (int i = 0; i < 5; i++) {
                 SpawnParticles((float)(200 + i * 150), (float)(200 + (i % 2) * 100),
                     Color{ 255, 215, 0, 255 }, 40, 8.0f);
@@ -516,6 +543,7 @@ private:
         lastIndex = idx;
         cur = challenges[idx];
         hintShown = false;
+        StartCardAnimation();  // НОВОЕ: запускаем анимацию
     }
 
     void EndBlitz() {
@@ -523,7 +551,6 @@ private:
             saveData.blitzHighScore = blitzScore;
             SaveGame(saveData);
             PlaySoundSafe(soundAchievement);
-            // Фейерверк при новом рекорде
             for (int i = 0; i < 3; i++) {
                 SpawnParticles((float)(300 + i * 200), 350.0f, currentPalette.warn, 50, 7.0f);
             }
@@ -537,7 +564,6 @@ private:
             PlaySoundSafe(soundCorrect);
             blitzScore++;
             player.streak++;
-            // НОВОЕ: частицы при правильном ответе в блице
             SpawnParticles(500.0f, 300.0f, currentPalette.good, 20, 4.0f);
             if (player.streak > 0 && player.streak % 5 == 0) {
                 SpawnParticles(500.0f, 300.0f, currentPalette.warn, 40, 6.0f);
@@ -652,6 +678,7 @@ private:
         pendingTime = 0; timeLeft = timeLimit;
         if (isExpertMode) player.hints = 0;
         state = ST_PLAY;
+        StartCardAnimation();  // НОВОЕ: запускаем анимацию карточки
     }
 
     void MaybeRandomEvent() {
@@ -688,17 +715,13 @@ private:
         if (good) {
             PlaySoundSafe(soundCorrect);
             player.streak++;
-            // НОВОЕ: частицы при правильном ответе
             SpawnParticles(500.0f, 300.0f, currentPalette.good, 25, 5.0f);
-            // Бонусные белые частицы
             SpawnParticles(500.0f, 300.0f, WHITE, 10, 3.0f);
-            // Фейерверк при комбо x5
             if (player.combo > 0 && (player.combo + 1) % 5 == 0) {
                 for (int i = 0; i < 3; i++) {
                     SpawnParticles(200.0f + (float)i * 300, 250.0f, currentPalette.warn, 30, 7.0f);
                 }
             }
-
             int baseMoney = (cur.type == CH_CALL) ? 250 : (cur.type == CH_EMAIL ? 200 : 150);
             int baseXP = (cur.type == CH_CALL) ? 15 : 10;
             float speed = timeLeft / timeLimit;
@@ -710,7 +733,6 @@ private:
             player.bestCombo = std::max(player.bestCombo, player.combo);
             player.correct++;
             player.AddXP(xpGain);
-
             feedbackTitle = timeout ? "TOO SLOW" : "CORRECT!";
             feedbackLines.push_back(TextFormat("+$%d   + %d XP", moneyGain, xpGain));
             if (speedBonus > 0) feedbackLines.push_back(TextFormat("Speed bonus: +$%d", speedBonus * player.multiplier));
@@ -747,7 +769,6 @@ private:
             if (player.wrong == 0 && round == MAX_ROUNDS) {
                 saveData.perfectGames++;
                 PlaySoundSafe(soundAchievement);
-                // Фейерверк при Perfect Game
                 for (int i = 0; i < 5; i++) {
                     SpawnParticles((float)(150 + i * 170), (float)(200 + (i % 2) * 150), currentPalette.accent, 40, 8.0f);
                 }
@@ -763,6 +784,94 @@ private:
         else NextRound();
     }
 
+    // ====================================================================
+    //  DRAW CHALLENGE CARD WITH ANIMATION (НОВОЕ)
+    // ====================================================================
+    void DrawChallengeCard() {
+        Rectangle card = { 40.0f, 140.0f, (float)SCREEN_W - 80.0f, 290.0f };
+
+        // Вычисляем параметры анимации
+        float easedProgress = EaseOutCubic(cardAnimProgress);
+        float slideOffset = (1.0f - easedProgress) * 200.0f;  // Сдвиг справа на 200px
+        float alpha = easedProgress;  // Прозрачность от 0 до 1
+
+        // Применяем сдвиг к карточке
+        Rectangle animCard = card;
+        animCard.x += slideOffset;
+
+        // Рисуем карточку с прозрачностью
+        Color panelAlpha = currentPalette.panel;
+        panelAlpha.a = (unsigned char)(panelAlpha.a * alpha);
+        Color borderAlpha = currentPalette.panel2;
+        borderAlpha.a = (unsigned char)(borderAlpha.a * alpha);
+
+        DrawPanel(animCard, panelAlpha, borderAlpha);
+
+        const char* title = "INCOMING E-MAIL"; const char* label = "From:"; Color accent = currentPalette.accent;
+        if (cur.type == CH_CALL) { title = "INCOMING CALL"; label = "Caller:"; accent = currentPalette.warn; }
+        if (cur.type == CH_LINK) { title = "LINK CHECK"; label = "Source:"; accent = currentPalette.good; }
+
+        // Применяем прозрачность к тексту
+        Color accentAlpha = accent;
+        accentAlpha.a = (unsigned char)(accent.a * alpha);
+        Color dimAlpha = currentPalette.dim;
+        dimAlpha.a = (unsigned char)(dimAlpha.a * alpha);
+        Color textAlpha = currentPalette.text;
+        textAlpha.a = (unsigned char)(textAlpha.a * alpha);
+
+        DrawRectangle((int)animCard.x, (int)animCard.y, 6, (int)animCard.height, accentAlpha);
+        DrawText(title, (int)animCard.x + 24, (int)animCard.y + 18, 22, accentAlpha);
+        DrawText(TextFormat("%s %s", label, cur.from.c_str()), (int)animCard.x + 24, (int)animCard.y + 52, 18, dimAlpha);
+        DrawRectangle((int)animCard.x + 24, (int)animCard.y + 80, (int)animCard.width - 48, 1, borderAlpha);
+        DrawWrappedText(cur.body, (int)animCard.x + 24, (int)animCard.y + 98, (int)animCard.width - 48, 22, textAlpha);
+
+        if (hintShown) {
+            Rectangle hb = { animCard.x + 20.0f, animCard.y + animCard.height - 70.0f,
+                             animCard.width - 40.0f, 54.0f };
+            DrawPanel(hb, Color{ 30, 45, 55, (unsigned char)(255 * alpha) }, accentAlpha);
+            DrawText("HINT:", (int)hb.x + 14, (int)hb.y + 8, 16, accentAlpha);
+            DrawWrappedText(cur.hint, (int)hb.x + 70, (int)hb.y + 8, (int)hb.width - 90, 17, textAlpha);
+        }
+    }
+
+    // ====================================================================
+    //  DRAW BUTTONS WITH CASCADE ANIMATION (НОВОЕ)
+    // ====================================================================
+    void DrawButtons() {
+        float y = 458.0f, h = 66.0f, w = 280.0f;
+        Rectangle b1 = { 40.0f, y, w, h }, b2 = { 360.0f, y, w, h }, b3 = { 680.0f, y, w, h };
+
+        const char* trustLabel = "TRUST / OPEN"; const char* blockLabel = "BLOCK / DELETE";
+        if (cur.type == CH_CALL) { trustLabel = "COMPLY"; blockLabel = "HANG UP"; }
+        if (cur.type == CH_LINK) { trustLabel = "VISIT LINK"; blockLabel = "DO NOT VISIT"; }
+
+        bool play = (state == ST_PLAY);
+
+        // Каскадная анимация кнопок
+        float btn1Alpha = std::max(0.0f, (buttonsAnimProgress - 0.0f) / 0.33f);
+        float btn2Alpha = std::max(0.0f, (buttonsAnimProgress - 0.33f) / 0.33f);
+        float btn3Alpha = std::max(0.0f, (buttonsAnimProgress - 0.66f) / 0.34f);
+
+        // Рисуем кнопки с прозрачностью
+        if (btn1Alpha > 0.0f) {
+            Color origAccent = currentPalette.good;
+            origAccent.a = (unsigned char)(origAccent.a * btn1Alpha);
+            if (DrawButton(b1, trustLabel, origAccent, play && btn1Alpha >= 1.0f, "[1]") && play) Resolve(true);
+        }
+        if (btn2Alpha > 0.0f) {
+            Color origAccent = currentPalette.bad;
+            origAccent.a = (unsigned char)(origAccent.a * btn2Alpha);
+            if (DrawButton(b2, blockLabel, origAccent, play && btn2Alpha >= 1.0f, "[2]") && play) Resolve(false);
+        }
+        if (btn3Alpha > 0.0f) {
+            Color origAccent = currentPalette.accent;
+            origAccent.a = (unsigned char)(origAccent.a * btn3Alpha);
+            bool hintEnabled = play && player.hints > 0 && !hintShown && btn3Alpha >= 1.0f;
+            std::string hintLabel = hintShown ? "HINT USED" : TextFormat("HINT (%d)", player.hints);
+            if (DrawButton(b3, hintLabel, origAccent, hintEnabled, "[H]") && hintEnabled) UseHint();
+        }
+    }
+
     void DrawBlitz() {
         DrawRectangle(0, 0, SCREEN_W, 82, currentPalette.panel);
         DrawRectangle(0, 82, SCREEN_W, 2, currentPalette.accent);
@@ -775,32 +884,11 @@ private:
         Rectangle fill = bar; fill.width = bar.width * p;
         Color col = (p > 0.5f) ? currentPalette.good : (p > 0.25f ? currentPalette.warn : currentPalette.bad);
         if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 6, col);
-        Rectangle card = { 40.0f, 140.0f, (float)SCREEN_W - 80.0f, 290.0f };
-        DrawPanel(card, currentPalette.panel, currentPalette.panel2);
-        const char* title = "INCOMING E-MAIL"; const char* label = "From:"; Color accent = currentPalette.accent;
-        if (cur.type == CH_CALL) { title = "INCOMING CALL"; label = "Caller:"; accent = currentPalette.warn; }
-        if (cur.type == CH_LINK) { title = "LINK CHECK"; label = "Source:"; accent = currentPalette.good; }
-        DrawRectangle((int)card.x, (int)card.y, 6, (int)card.height, accent);
-        DrawText(title, (int)card.x + 24, (int)card.y + 18, 22, accent);
-        DrawText(TextFormat("%s %s", label, cur.from.c_str()), (int)card.x + 24, (int)card.y + 52, 18, currentPalette.dim);
-        DrawRectangle((int)card.x + 24, (int)card.y + 80, (int)card.width - 48, 1, currentPalette.panel2);
-        DrawWrappedText(cur.body, (int)card.x + 24, (int)card.y + 98, (int)card.width - 48, 22, currentPalette.text);
-        if (hintShown) {
-            Rectangle hb = { card.x + 20.0f, card.y + card.height - 70.0f, card.width - 40.0f, 54.0f };
-            DrawPanel(hb, Color{ 30, 45, 55, 255 }, currentPalette.accent);
-            DrawText("HINT:", (int)hb.x + 14, (int)hb.y + 8, 16, currentPalette.accent);
-            DrawWrappedText(cur.hint, (int)hb.x + 70, (int)hb.y + 8, (int)hb.width - 90, 17, currentPalette.text);
-        }
-        float y = 458.0f, h = 66.0f, w = 280.0f;
-        Rectangle b1 = { 40.0f, y, w, h }, b2 = { 360.0f, y, w, h }, b3 = { 680.0f, y, w, h };
-        const char* trustLabel = "TRUST / OPEN"; const char* blockLabel = "BLOCK / DELETE";
-        if (cur.type == CH_CALL) { trustLabel = "COMPLY"; blockLabel = "HANG UP"; }
-        if (cur.type == CH_LINK) { trustLabel = "VISIT LINK"; blockLabel = "DO NOT VISIT"; }
-        if (DrawButton(b1, trustLabel, currentPalette.good, true, "[1]")) ResolveBlitz(true);
-        if (DrawButton(b2, blockLabel, currentPalette.bad, true, "[2]")) ResolveBlitz(false);
-        bool hintEnabled = player.hints > 0 && !hintShown;
-        std::string hintLabel = hintShown ? "HINT USED" : TextFormat("HINT (%d)", player.hints);
-        if (DrawButton(b3, hintLabel, currentPalette.accent, hintEnabled, "[H]")) UseHint();
+
+        // Карточка с анимацией
+        DrawChallengeCard();
+        DrawButtons();
+
         DrawText("1 - trust   |   2 - block   |   H - hint   |   ESC - quit", 40, SCREEN_H - 40, 16, currentPalette.dim);
     }
 
@@ -855,39 +943,6 @@ private:
         Color col = (p > 0.5f) ? currentPalette.good : (p > 0.25f ? currentPalette.warn : currentPalette.bad);
         if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 6, col);
         DrawTextRight(TextFormat("%.1f s", timeLeft), SCREEN_W - 40, 114, 16, col);
-    }
-
-    void DrawChallengeCard() {
-        Rectangle card = { 40.0f, 140.0f, (float)SCREEN_W - 80.0f, 290.0f };
-        DrawPanel(card, currentPalette.panel, currentPalette.panel2);
-        const char* title = "INCOMING E-MAIL"; const char* label = "From:"; Color accent = currentPalette.accent;
-        if (cur.type == CH_CALL) { title = "INCOMING CALL"; label = "Caller:"; accent = currentPalette.warn; }
-        if (cur.type == CH_LINK) { title = "LINK CHECK"; label = "Source:"; accent = currentPalette.good; }
-        DrawRectangle((int)card.x, (int)card.y, 6, (int)card.height, accent);
-        DrawText(title, (int)card.x + 24, (int)card.y + 18, 22, accent);
-        DrawText(TextFormat("%s %s", label, cur.from.c_str()), (int)card.x + 24, (int)card.y + 52, 18, currentPalette.dim);
-        DrawRectangle((int)card.x + 24, (int)card.y + 80, (int)card.width - 48, 1, currentPalette.panel2);
-        DrawWrappedText(cur.body, (int)card.x + 24, (int)card.y + 98, (int)card.width - 48, 22, currentPalette.text);
-        if (hintShown) {
-            Rectangle hb = { card.x + 20.0f, card.y + card.height - 70.0f, card.width - 40.0f, 54.0f };
-            DrawPanel(hb, Color{ 30, 45, 55, 255 }, currentPalette.accent);
-            DrawText("HINT:", (int)hb.x + 14, (int)hb.y + 8, 16, currentPalette.accent);
-            DrawWrappedText(cur.hint, (int)hb.x + 70, (int)hb.y + 8, (int)hb.width - 90, 17, currentPalette.text);
-        }
-    }
-
-    void DrawButtons() {
-        float y = 458.0f, h = 66.0f, w = 280.0f;
-        Rectangle b1 = { 40.0f, y, w, h }, b2 = { 360.0f, y, w, h }, b3 = { 680.0f, y, w, h };
-        const char* trustLabel = "TRUST / OPEN"; const char* blockLabel = "BLOCK / DELETE";
-        if (cur.type == CH_CALL) { trustLabel = "COMPLY"; blockLabel = "HANG UP"; }
-        if (cur.type == CH_LINK) { trustLabel = "VISIT LINK"; blockLabel = "DO NOT VISIT"; }
-        bool play = (state == ST_PLAY);
-        if (DrawButton(b1, trustLabel, currentPalette.good, play, "[1]") && play) Resolve(true);
-        if (DrawButton(b2, blockLabel, currentPalette.bad, play, "[2]") && play) Resolve(false);
-        bool hintEnabled = play && player.hints > 0 && !hintShown;
-        std::string hintLabel = hintShown ? "HINT USED" : TextFormat("HINT (%d)", player.hints);
-        if (DrawButton(b3, hintLabel, currentPalette.accent, hintEnabled, "[H]") && hintEnabled) UseHint();
     }
 
     void DrawBanner() {
@@ -982,7 +1037,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.7 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.7.1 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
