@@ -1,10 +1,9 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.9.1
+ *  CYBER DEFENDER v1.9.2
  *  C++17 + raylib 4.x / 5.x
- *  NEW: Shop system with 5 upgrades
- *       - Antivirus, Firewall, Spam Filter
- *       - Time Extension, Double XP
- *       - Access from menu with [S] key
+ *  NEW: 4 more shop upgrades (9 total)
+ *       - Extra Hint, Shield, Money Magnet, Radar
+ *       - 2-column shop layout
  **********************************************************************/
 
 #include "raylib.h"
@@ -191,21 +190,21 @@ struct SaveData {
     int perfectGames = 0;
     bool konamiUnlocked = false;
     int blitzHighScore = 0;
-    std::vector<bool> upgradesOwned;  // НОВОЕ: купленные улучшения
+    std::vector<bool> upgradesOwned;  // 9 улучшений
 };
 
 static SaveData LoadSave() {
     SaveData data;
-    data.upgradesOwned.resize(5, false);  // 5 улучшений
+    data.upgradesOwned.resize(9, false);
     std::ifstream f("save.dat");
     if (f.is_open()) {
         f >> data.bestMoney >> data.bestRank >> data.expertUnlocked
             >> data.tutorialCompleted >> data.currentTheme >> data.perfectGames
             >> data.konamiUnlocked >> data.blitzHighScore;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 9; i++) {
             int owned;
             f >> owned;
-            data.upgradesOwned[i] = (owned == 1);
+            if (i < (int)data.upgradesOwned.size()) data.upgradesOwned[i] = (owned == 1);
         }
         f.close();
     }
@@ -219,7 +218,7 @@ static void SaveGame(const SaveData& data) {
             << data.expertUnlocked << "\n" << data.tutorialCompleted << "\n"
             << data.currentTheme << "\n" << data.perfectGames << "\n"
             << data.konamiUnlocked << "\n" << data.blitzHighScore << "\n";
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 9; i++) {
             f << (data.upgradesOwned[i] ? 1 : 0) << "\n";
         }
         f.close();
@@ -238,6 +237,7 @@ public:
     int money = START_MONEY, integrity = MAX_INTEGRITY, xp = 0, level = 1;
     int hints = START_HINTS, combo = 0, bestCombo = 0, multiplier = 1;
     int correct = 0, wrong = 0, streak = 0;
+    bool shieldActive = false;  // НОВОЕ: щит активен
     std::string RankName() const {
         std::string name = RANKS[0].name;
         for (const Rank& r : RANKS) if (xp >= r.threshold) name = r.name;
@@ -276,13 +276,17 @@ public:
         Reset();
         HideCursor();
 
-        // Инициализация улучшений
+        // Инициализация 9 улучшений
         upgrades = {
             { "ANTIVIRUS", "Auto-blocks trojans", 500, saveData.upgradesOwned[0] },
             { "FIREWALL", "Saves 25 HP on mistake", 800, saveData.upgradesOwned[1] },
             { "SPAM FILTER", "Shows hint for phishing", 600, saveData.upgradesOwned[2] },
             { "TIME EXTENSION", "+3 seconds per round", 400, saveData.upgradesOwned[3] },
-            { "DOUBLE XP", "x2 XP on correct answers", 1000, saveData.upgradesOwned[4] }
+            { "DOUBLE XP", "x2 XP on correct answers", 1000, saveData.upgradesOwned[4] },
+            { "EXTRA HINT", "+1 hint per game", 300, saveData.upgradesOwned[5] },
+            { "SHIELD", "Blocks first mistake", 700, saveData.upgradesOwned[6] },
+            { "MONEY MAGNET", "+20% money earned", 900, saveData.upgradesOwned[7] },
+            { "RADAR", "Shows threat type early", 1200, saveData.upgradesOwned[8] }
         };
     }
 
@@ -317,6 +321,10 @@ public:
         cursorClickAnim = 0.0f;
         cursorPos = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
         cursorTarget = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
+
+        // Применяем купленные улучшения
+        if (saveData.upgradesOwned[6]) player.shieldActive = true;  // Shield
+        if (saveData.upgradesOwned[5]) player.hints++;              // Extra Hint
     }
 
     // ====================================================================
@@ -493,7 +501,7 @@ public:
             }
             if (IsKeyPressed(KEY_U)) { state = ST_TUTORIAL; tutorialSlide = 0; PlaySoundSafe(soundClick); }
             if (IsKeyPressed(KEY_B)) StartBlitz();
-            if (IsKeyPressed(KEY_S)) { state = ST_SHOP; PlaySoundSafe(soundClick); }  // НОВОЕ: магазин
+            if (IsKeyPressed(KEY_S)) { state = ST_SHOP; PlaySoundSafe(soundClick); }
             if (IsKeyPressed(KEY_E) && saveData.expertUnlocked) { isExpertMode = true; StartRun(); }
             if (IsKeyPressed(KEY_T)) {
                 saveData.currentTheme = (saveData.currentTheme + 1) % (int)THEMES.size();
@@ -504,14 +512,12 @@ public:
             return;
         }
 
-        // НОВОЕ: обработка магазина
         if (state == ST_SHOP) {
             if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_M)) {
                 state = ST_MENU;
                 PlaySoundSafe(soundClick);
             }
-            // Обработка покупок (клавиши 1-5)
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < 9; i++) {
                 if (IsKeyPressed(KEY_ONE + i)) {
                     BuyUpgrade(i);
                 }
@@ -582,7 +588,7 @@ public:
         ClearBackground(currentPalette.bg);
         if (state == ST_MENU) { DrawMenu(); DrawCustomCursor(); return; }
         if (state == ST_TUTORIAL) { DrawTutorial(); DrawCustomCursor(); return; }
-        if (state == ST_SHOP) { DrawShop(); DrawCustomCursor(); return; }  // НОВОЕ
+        if (state == ST_SHOP) { DrawShop(); DrawCustomCursor(); return; }
         if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); DrawCustomCursor(); return; }
         if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); DrawCustomCursor(); return; }
 
@@ -620,7 +626,7 @@ private:
     std::vector<Challenge> challenges;
     std::vector<RandomEvent> events;
     std::vector<Particle>  particles;
-    std::vector<Upgrade>   upgrades;  // НОВОЕ: улучшения
+    std::vector<Upgrade>   upgrades;
     std::mt19937           rng;
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
@@ -633,7 +639,6 @@ private:
     Vector2 cursorTarget = { SCREEN_W / 2.0f, SCREEN_H / 2.0f };
     float cursorClickAnim = 0.0f;
 
-    // НОВОЕ: покупка улучшения
     void BuyUpgrade(int index) {
         if (index < 0 || index >= (int)upgrades.size()) return;
         Upgrade& upg = upgrades[index];
@@ -851,53 +856,51 @@ private:
         DrawTextCentered("LEFT/RIGHT to navigate  |  ENTER to continue  |  S to skip  |  ESC to exit", SCREEN_W / 2, 670, 16, currentPalette.dim);
     }
 
-    // НОВОЕ: экран магазина
+    // НОВОЕ: экран магазина с 2 колонками
     void DrawShop() {
         DrawRectangle(0, 0, SCREEN_W, SCREEN_H, currentPalette.bg);
 
-        // Заголовок
-        DrawTextCentered("UPGRADE SHOP", SCREEN_W / 2, 40, 48, currentPalette.accent);
-        DrawTextCentered("Spend your money on permanent upgrades", SCREEN_W / 2, 95, 20, currentPalette.dim);
+        DrawTextCentered("UPGRADE SHOP", SCREEN_W / 2, 30, 48, currentPalette.accent);
+        DrawTextCentered("Spend your money on permanent upgrades", SCREEN_W / 2, 85, 20, currentPalette.dim);
+        DrawTextCentered(TextFormat("YOUR MONEY: $%d", player.money), SCREEN_W / 2, 115, 26, currentPalette.good);
 
-        // Баланс
-        DrawTextCentered(TextFormat("YOUR MONEY: $%d", player.money), SCREEN_W / 2, 130, 26, currentPalette.good);
-
-        // Список улучшений
-        int startY = 180;
-        int itemHeight = 90;
+        // 2 колонки: 5 слева, 4 справа
+        int colWidth = 420;
+        int colGap = 40;
+        int startX1 = 60;
+        int startX2 = SCREEN_W - colWidth - 60;
+        int startY = 160;
+        int itemHeight = 75;
         int spacing = 10;
 
         for (int i = 0; i < (int)upgrades.size(); i++) {
             const Upgrade& upg = upgrades[i];
-            int y = startY + i * (itemHeight + spacing);
+            int col = (i < 5) ? 0 : 1;
+            int row = (i < 5) ? i : (i - 5);
+            int x = (col == 0) ? startX1 : startX2;
+            int y = startY + row * (itemHeight + spacing);
 
-            // Фон карточки
-            Rectangle card = { 100.0f, (float)y, (float)SCREEN_W - 200, (float)itemHeight };
+            Rectangle card = { (float)x, (float)y, (float)colWidth, (float)itemHeight };
             Color cardColor = upg.owned ? Color{ 40, 60, 40, 255 } : currentPalette.panel;
             DrawPanel(card, cardColor, currentPalette.panel2);
 
-            // Номер
-            DrawText(TextFormat("[%d]", i + 1), (int)card.x + 20, (int)card.y + 20, 24, currentPalette.dim);
+            int keyNum = i + 1;
+            DrawText(TextFormat("[%d]", keyNum), (int)card.x + 15, (int)card.y + 15, 20, currentPalette.dim);
 
-            // Название
             Color nameColor = upg.owned ? currentPalette.good : currentPalette.text;
-            DrawText(upg.name.c_str(), (int)card.x + 60, (int)card.y + 20, 24, nameColor);
+            DrawText(upg.name.c_str(), (int)card.x + 50, (int)card.y + 15, 20, nameColor);
+            DrawText(upg.description.c_str(), (int)card.x + 50, (int)card.y + 42, 14, currentPalette.dim);
 
-            // Описание
-            DrawText(upg.description.c_str(), (int)card.x + 60, (int)card.y + 50, 16, currentPalette.dim);
-
-            // Цена или статус
             if (upg.owned) {
-                DrawText("OWNED", (int)card.x + card.width - 120, (int)card.y + 35, 22, currentPalette.good);
+                DrawText("OWNED", (int)card.x + card.width - 100, (int)card.y + 28, 18, currentPalette.good);
             }
             else {
                 Color priceColor = player.money >= upg.cost ? currentPalette.good : currentPalette.bad;
-                DrawText(TextFormat("$%d", upg.cost), (int)card.x + card.width - 120, (int)card.y + 35, 22, priceColor);
+                DrawText(TextFormat("$%d", upg.cost), (int)card.x + card.width - 100, (int)card.y + 28, 18, priceColor);
             }
         }
 
-        // Инструкции
-        DrawTextCentered("Press [1-5] to buy  |  [ESC] or [M] to return", SCREEN_W / 2, SCREEN_H - 50, 18, currentPalette.dim);
+        DrawTextCentered("Press [1-9] to buy  |  [ESC] or [M] to return", SCREEN_W / 2, SCREEN_H - 40, 18, currentPalette.dim);
     }
 
     void StartRun() { Reset(); state = ST_PLAY; NextRound(); }
@@ -962,8 +965,19 @@ private:
             int baseXP = (cur.type == CH_CALL) ? 15 : 10;
             float speed = timeLeft / timeLimit;
             int speedBonus = (speed > 0.6f) ? 100 : (speed > 0.3f ? 50 : 0);
+
+            // Money Magnet: +20% к заработку
+            if (saveData.upgradesOwned[7]) {
+                speedBonus = (int)(speedBonus * 1.2f);
+                baseMoney = (int)(baseMoney * 1.2f);
+            }
+
             int moneyGain = (baseMoney + speedBonus) * player.multiplier;
             int xpGain = baseXP * player.multiplier;
+
+            // Double XP
+            if (saveData.upgradesOwned[4]) xpGain *= 2;
+
             player.money += moneyGain;
             player.combo++;
             player.bestCombo = std::max(player.bestCombo, player.combo);
@@ -979,6 +993,22 @@ private:
             }
         }
         else {
+            // Shield: блокирует первую ошибку
+            if (player.shieldActive) {
+                player.shieldActive = false;
+                banner = "SHIELD ABSORBED THE HIT!";
+                bannerTimer = 2.0f;
+                PlaySoundSafe(soundAchievement);
+                SpawnParticles(500.0f, 300.0f, currentPalette.accent, 40, 7.0f);
+                state = ST_FEEDBACK;
+                feedbackTitle = "SHIELD ACTIVATED!";
+                feedbackLines.clear();
+                feedbackLines.push_back("Your Shield absorbed this mistake!");
+                feedbackLines.push_back("");
+                feedbackLines.push_back(cur.explain);
+                return;
+            }
+
             PlaySoundSafe(soundWrong);
             player.streak = 0;
             int penalty = timeout ? 250 : ((cur.type == CH_CALL) ? 400 : (cur.type == CH_EMAIL ? 300 : 350));
@@ -1232,7 +1262,7 @@ private:
         DrawWrappedText("Ranks: ROOKIE > AMATEUR > EXPERT > MASTER > LEGEND", (int)p.x + 30, y + 6, (int)p.width - 60, 18, currentPalette.dim);
         DrawTextCentered("PRESS ENTER TO START", SCREEN_W / 2, 505, 26, currentPalette.good);
         DrawTextCentered("PRESS [B] FOR BLITZ MODE (60 sec)", SCREEN_W / 2, 540, 22, currentPalette.accent);
-        DrawTextCentered("PRESS [S] FOR SHOP", SCREEN_W / 2, 570, 22, currentPalette.warn);  // НОВОЕ
+        DrawTextCentered("PRESS [S] FOR SHOP", SCREEN_W / 2, 570, 22, currentPalette.warn);
         DrawTextCentered("PRESS [U] FOR TUTORIAL", SCREEN_W / 2, 600, 22, currentPalette.warn);
         if (saveData.expertUnlocked) DrawTextCentered("PRESS [E] FOR EXPERT MODE", SCREEN_W / 2, 630, 22, currentPalette.warn);
         else DrawTextCentered("Complete a run to unlock Expert Mode", SCREEN_W / 2, 630, 16, currentPalette.dim);
@@ -1244,7 +1274,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.9.1 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.9.2 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
