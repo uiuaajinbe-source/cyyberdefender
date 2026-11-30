@@ -1,10 +1,9 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v1.5.3
+ *  CYBER DEFENDER v1.5.4
  *  C++17 + raylib 4.x / 5.x
- *  NEW: Streak counter (consecutive correct answers)
- *       - Displayed in HUD next to Combo
- *       - Resets on mistake or timeout
- *       - Glows gold when streak > 3
+ *  REFACTOR: Extracted UI palettes into ThemePalette struct
+ *            - All drawing functions use currentPalette fields
+ *            - Added GOLD theme as a bonus secret palette
  **********************************************************************/
 
 #include "raylib.h"
@@ -30,13 +29,29 @@ static const int   MAX_INTEGRITY = 100;
 static const int   EVENT_CHANCE = 35;
 
 // ====================================================================
-//  THEMES
+//  THEME SYSTEM & PALETTES
 // ====================================================================
-enum Theme { THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALLOWEEN };
+enum Theme {
+    THEME_DARK = 0,
+    THEME_SUNSET,
+    THEME_OCEAN,
+    THEME_MATRIX,
+    THEME_HALLOWEEN,
+    THEME_GOLD // Секретная тема
+};
 
 struct ThemePalette {
     std::string name;
-    Color bg, panel, panel2, accent, good, bad, warn, text, dim, hp;
+    Color bg;       // Фон экрана
+    Color panel;    // Панели HUD и карточек
+    Color panel2;   // Вторичные панели, прогресс-бары
+    Color accent;   // Акцентный цвет (кнопки, заголовки)
+    Color good;     // Успех, деньги, HP > 50%
+    Color bad;      // Ошибка, угрозы, HP < 25%
+    Color warn;     // Предупреждения, комбо, HP 25-50%
+    Color text;     // Основной текст
+    Color dim;      // Второстепенный текст
+    Color hp;       // Цвет полоски здоровья
 };
 
 static const std::vector<ThemePalette> THEMES = {
@@ -63,7 +78,12 @@ static const std::vector<ThemePalette> THEMES = {
     { "HALLOWEEN", {  20,  10,  10, 255 }, {  40,  20,  20, 255 }, {  60,  30,  30, 255 },
       { 255, 140,   0, 255 }, { 200, 255, 100, 255 }, { 255,   0,   0, 255 },
       { 255, 200,   0, 255 }, { 255, 240, 220, 255 }, { 180, 160, 140, 255 },
-      { 255,  50,   0, 255 } }
+      { 255,  50,   0, 255 } },
+
+    { "GOLD",      {  20,  15,   0, 255 }, {  40,  30,   0, 255 }, {  60,  45,   0, 255 },
+      { 255, 215,   0, 255 }, { 255, 255, 150, 255 }, { 200,   0,   0, 255 },
+      { 255, 180,   0, 255 }, { 255, 245, 200, 255 }, { 180, 160, 100, 255 },
+      { 255, 100,   0, 255 } }
 };
 
 static ThemePalette currentPalette = THEMES[THEME_DARK];
@@ -211,7 +231,7 @@ static void SaveGame(const SaveData& data) {
 }
 
 // ====================================================================
-//  THEME SYSTEM
+//  THEME UTILS
 // ====================================================================
 static void ApplyTheme(int themeIndex) {
     if (themeIndex >= 0 && themeIndex < (int)THEMES.size()) {
@@ -234,7 +254,7 @@ public:
     int multiplier = 1;
     int correct = 0;
     int wrong = 0;
-    int streak = 0; // НОВОЕ: текущая серия побед
+    int streak = 0;
 
     std::string RankName() const {
         std::string name = RANKS[0].name;
@@ -817,7 +837,7 @@ private:
 
         if (good) {
             PlaySoundSafe(soundCorrect);
-            player.streak++; // Увеличиваем серию
+            player.streak++;
 
             int baseMoney = (cur.type == CH_CALL) ? 250 : (cur.type == CH_EMAIL ? 200 : 150);
             int baseXP = (cur.type == CH_CALL) ? 15 : 10;
@@ -849,7 +869,7 @@ private:
         }
         else {
             PlaySoundSafe(soundWrong);
-            player.streak = 0; // Сбрасываем серию при ошибке
+            player.streak = 0;
 
             int penalty = timeout ? 250 : ((cur.type == CH_CALL) ? 400 : (cur.type == CH_EMAIL ? 300 : 350));
             penalty *= penaltyMult;
@@ -909,7 +929,6 @@ private:
 
         DrawText(TextFormat("XP %d   LVL %d", player.xp, player.level), 20, 50, 18, currentPalette.dim);
 
-        // Отображение серии побед (Streak)
         Color streakColor = player.streak > 3 ? currentPalette.warn : currentPalette.dim;
         DrawText(TextFormat("STREAK: %d", player.streak), 300, 50, 18, streakColor);
 
@@ -1144,7 +1163,7 @@ private:
 int main()
 {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5.3 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v1.5.4 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
 
