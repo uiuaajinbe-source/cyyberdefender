@@ -1,11 +1,11 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.7.4
+ *  CYBER DEFENDER v2.7.5
  *  C++17 + raylib 5.x compatible
- *  FIX: HP animation now works correctly - health decreases and animates
+ *  NEW: Score counter in HUD showing correct/total answers
  *  FEATURES: 7 themes, 60 scenarios, achievements, shop,
  *            matrix rain, custom cursor, stats chart, procedural sound,
  *            playtime counter, screen shake, threat type labels,
- *            animated HP bar with damage flash
+ *            animated HP bar, score counter
  **********************************************************************/
 
 #include "raylib.h"
@@ -706,10 +706,7 @@ public:
     }
 
     void UpdateHPAnimation(float dt) {
-        // Синхронизируем targetHP с реальным HP игрока
         targetHP = (float)player.integrity;
-
-        // Плавная интерполяция displayedHP к targetHP
         float diff = targetHP - displayedHP;
         if (fabsf(diff) > 0.1f) {
             displayedHP += diff * HP_LERP_SPEED;
@@ -717,8 +714,6 @@ public:
         else {
             displayedHP = targetHP;
         }
-
-        // Затухание красной вспышки
         if (hpDamageFlash > 0.0f) {
             hpDamageFlash -= dt * 3.0f;
             if (hpDamageFlash < 0.0f) hpDamageFlash = 0.0f;
@@ -1497,7 +1492,6 @@ private:
             feedbackTitle = timeout ? "TIME'S UP!" : "WRONG!";
             feedbackLines.push_back(TextFormat("-$%d   -%d HP   combo reset", penalty, (timeout ? 15 : 25) * penaltyMult));
 
-            // ИСПРАВЛЕНО: активируем анимацию HP при уроне
             TriggerHPDamage();
         }
 
@@ -1695,7 +1689,9 @@ private:
         int seconds = (int)player.totalTimePlayed % 60;
         DrawText(TextFormat("TIME: %d:%02d", minutes, seconds), 880, 50, 16, currentPalette.dim);
 
-        // Анимированный HP бар
+        // НОВОЕ: счётчик правильных ответов
+        DrawTextRight(TextFormat("SCORE: %d/%d", player.correct, round), SCREEN_W - 20, 90, 16, currentPalette.text);
+
         Rectangle hpBg = { 810.0f, 68.0f, 170.0f, 14.0f };
         DrawRectangleRounded(hpBg, 0.5f, 6, currentPalette.panel2);
         float hpPct = displayedHP / (float)MAX_INTEGRITY;
@@ -1813,7 +1809,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.4 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.5 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_F4);
     Game game;
