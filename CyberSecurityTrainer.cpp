@@ -1,9 +1,7 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.6
+ *  CYBER DEFENDER v2.7.1
  *  C++17 + raylib 5.x compatible
- *  NEW: Total playtime counter in HUD and Game Over screen
- *  FEATURES: 7 themes, 60 scenarios, achievements, shop,
- *            matrix rain, custom cursor, stats chart, procedural sound
+ *  FIX: Screen shake now works via Camera2D for all game content
  **********************************************************************/
 
 #include "raylib.h"
@@ -293,7 +291,7 @@ public:
     int callCorrect = 0, callTotal = 0;
     int linkCorrect = 0, linkTotal = 0;
 
-    float totalTimePlayed = 0.0f;  // НОВОЕ: общее время прохождения
+    float totalTimePlayed = 0.0f;
 
     std::string RankName() const {
         std::string name = RANKS[0].name;
@@ -522,6 +520,10 @@ public:
         menuButtonPressed = false;
         soundIndicatorTimer = 0.0f;
         lastSoundPlayed = "";
+        shakeIntensity = 0.0f;
+        shakeDuration = 0.0f;
+        shakeOffsetX = 0.0f;
+        shakeOffsetY = 0.0f;
         if (saveData.upgradesOwned[6]) player.shieldActive = true;
         if (saveData.upgradesOwned[5]) player.hints++;
     }
@@ -672,6 +674,32 @@ public:
         DrawCircle((int)x, (int)y, 2, WHITE);
     }
 
+    // НОВОЕ: обновление shake через камеру
+    void UpdateShake(float dt) {
+        if (shakeDuration > 0.0f) {
+            shakeDuration -= dt;
+            shakeIntensity *= 0.85f;  // Более плавное затухание
+            // Случайное смещение каждый кадр
+            shakeOffsetX = ((float)rand() / RAND_MAX - 0.5f) * 2.0f * shakeIntensity;
+            shakeOffsetY = ((float)rand() / RAND_MAX - 0.5f) * 2.0f * shakeIntensity;
+        }
+        else {
+            shakeIntensity = 0.0f;
+            shakeOffsetX = 0.0f;
+            shakeOffsetY = 0.0f;
+        }
+        // Обновляем камеру
+        camera.offset = { (float)SCREEN_W / 2.0f, (float)SCREEN_H / 2.0f };
+        camera.target = { (float)SCREEN_W / 2.0f - shakeOffsetX, (float)SCREEN_H / 2.0f - shakeOffsetY };
+        camera.rotation = 0.0f;
+        camera.zoom = 1.0f;
+    }
+
+    void TriggerShake(float intensity, float duration) {
+        shakeIntensity = intensity;
+        shakeDuration = duration;
+    }
+
     void DrawAnimatedMenu() {
         float titlePulse = (float)(0.9 + 0.1 * sin(GetTime() * 2.0));
         int titleSize = (int)(56 * titlePulse);
@@ -786,12 +814,15 @@ public:
         if (achievementTimer > 0.0f) achievementTimer -= dt;
         if (menuAnimTimer > 0.0f) menuAnimTimer -= dt;
         if (soundIndicatorTimer > 0.0f) soundIndicatorTimer -= dt;
+
+        // НОВОЕ: обновляем shake и камеру
+        UpdateShake(dt);
+
         UpdateParticles();
         UpdateCardAnimation(dt);
         UpdateCursor(dt);
         UpdateMatrixRain();
 
-        // НОВОЕ: обновляем счётчик общего времени во время игры
         if (state == ST_PLAY || state == ST_BLITZ) {
             player.totalTimePlayed += dt;
         }
@@ -908,19 +939,23 @@ public:
 
     void Draw() {
         ClearBackground(currentPalette.bg);
+
+        // НОВОЕ: используем камеру для shake эффекта
+        BeginMode2D(camera);
         DrawMatrixRain();
 
         if (state == ST_MENU) {
             DrawAnimatedMenu();
             DrawCustomCursor();
             if (!soundLoadStatus.empty()) DrawText(soundLoadStatus.c_str(), 10, SCREEN_H - 20, 11, Color{ 100, 255, 100, 200 });
+            EndMode2D();
             return;
         }
-        if (state == ST_TUTORIAL) { DrawTutorial(); DrawCustomCursor(); return; }
-        if (state == ST_SHOP) { DrawShop(); DrawCustomCursor(); return; }
-        if (state == ST_ACHIEVEMENTS) { DrawAchievements(); DrawCustomCursor(); return; }
-        if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); DrawCustomCursor(); return; }
-        if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); DrawCustomCursor(); return; }
+        if (state == ST_TUTORIAL) { DrawTutorial(); DrawCustomCursor(); EndMode2D(); return; }
+        if (state == ST_SHOP) { DrawShop(); DrawCustomCursor(); EndMode2D(); return; }
+        if (state == ST_ACHIEVEMENTS) { DrawAchievements(); DrawCustomCursor(); EndMode2D(); return; }
+        if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); DrawCustomCursor(); EndMode2D(); return; }
+        if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); DrawCustomCursor(); EndMode2D(); return; }
 
         DrawHUD(); DrawTimerBar(); DrawChallengeCard(); DrawButtons(); DrawBanner(); DrawFooter();
 
@@ -930,6 +965,7 @@ public:
 
         RenderParticles();
         DrawCustomCursor();
+        EndMode2D();
 
         if (achievementTimer > 0.0f && !newAchievementText.empty()) {
             DrawRectangle(0, 0, SCREEN_W, 60, Color{ 0, 0, 0, 200 });
@@ -989,6 +1025,13 @@ private:
     std::string soundLoadStatus = "";
     float soundIndicatorTimer = 0.0f;
     std::string lastSoundPlayed = "";
+
+    // НОВОЕ: переменные для shake эффекта через камеру
+    float shakeIntensity = 0.0f;
+    float shakeDuration = 0.0f;
+    float shakeOffsetX = 0.0f;
+    float shakeOffsetY = 0.0f;
+    Camera2D camera = { { 0, 0 }, { 0, 0 }, 0.0f, 1.0f };
 
     void BuyUpgrade(int index) {
         if (index < 0 || index >= (int)upgrades.size()) return;
@@ -1082,6 +1125,8 @@ private:
         else {
             PlaySoundSafe(soundWrong, "wrong");
             player.streak = 0;
+            // НОВОЕ: shake при ошибке в блице
+            TriggerShake(10.0f, 0.3f);
         }
         NextBlitzEvent();
     }
@@ -1393,6 +1438,9 @@ private:
             }
         }
         else {
+            // НОВОЕ: активируем shake при ошибке
+            TriggerShake(12.0f, 0.35f);
+
             if (player.shieldActive) {
                 player.shieldActive = false;
                 banner = "SHIELD ABSORBED THE HIT!";
@@ -1598,7 +1646,6 @@ private:
         DrawText(TextFormat("COMBO: x%d", player.combo), 570, 50, 18, player.combo > 0 ? currentPalette.warn : currentPalette.dim);
         if (player.multiplier > 1) DrawText(TextFormat("SCORE x%d", player.multiplier), 720, 50, 18, currentPalette.good);
 
-        // НОВОЕ: счётчик общего времени
         int minutes = (int)player.totalTimePlayed / 60;
         int seconds = (int)player.totalTimePlayed % 60;
         DrawText(TextFormat("TIME: %d:%02d", minutes, seconds), 880, 50, 16, currentPalette.dim);
@@ -1689,7 +1736,6 @@ private:
         DrawText(TextFormat("Mistakes:     %d", player.wrong), (int)p.x + 60, y, 22, currentPalette.bad); y += 36;
         DrawText(TextFormat("Best combo:   x%d", player.bestCombo), (int)p.x + 60, y, 22, currentPalette.text); y += 36;
 
-        // НОВОЕ: показываем общее время прохождения
         int minutes = (int)player.totalTimePlayed / 60;
         int seconds = (int)player.totalTimePlayed % 60;
         DrawText(TextFormat("Total time:   %d:%02d", minutes, seconds), (int)p.x + 60, y, 22, currentPalette.accent); y += 36;
@@ -1710,7 +1756,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.6 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.1 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_F4);
     Game game;
