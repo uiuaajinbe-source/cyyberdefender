@@ -1,10 +1,11 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.7.2
+ *  CYBER DEFENDER v2.7.4
  *  C++17 + raylib 5.x compatible
- *  NEW: Shows threat type after each answer in feedback screen
+ *  FIX: HP animation now works correctly - health decreases and animates
  *  FEATURES: 7 themes, 60 scenarios, achievements, shop,
  *            matrix rain, custom cursor, stats chart, procedural sound,
- *            playtime counter, screen shake, threat type labels
+ *            playtime counter, screen shake, threat type labels,
+ *            animated HP bar with damage flash
  **********************************************************************/
 
 #include "raylib.h"
@@ -33,6 +34,7 @@ static const int   MAX_PARTICLES = 500;
 static const float CARD_ANIM_DURATION = 0.4f;
 static const float CURSOR_LERP = 0.25f;
 static const int   MATRIX_DROPS = 80;
+static const float HP_LERP_SPEED = 0.1f;
 
 // ====================================================================
 //  PROGRAMMATIC SOUND GENERATION
@@ -527,6 +529,9 @@ public:
         shakeDuration = 0.0f;
         shakeOffsetX = 0.0f;
         shakeOffsetY = 0.0f;
+        displayedHP = (float)MAX_INTEGRITY;
+        targetHP = (float)MAX_INTEGRITY;
+        hpDamageFlash = 0.0f;
         if (saveData.upgradesOwned[6]) player.shieldActive = true;
         if (saveData.upgradesOwned[5]) player.hints++;
     }
@@ -700,6 +705,30 @@ public:
         shakeDuration = duration;
     }
 
+    void UpdateHPAnimation(float dt) {
+        // Синхронизируем targetHP с реальным HP игрока
+        targetHP = (float)player.integrity;
+
+        // Плавная интерполяция displayedHP к targetHP
+        float diff = targetHP - displayedHP;
+        if (fabsf(diff) > 0.1f) {
+            displayedHP += diff * HP_LERP_SPEED;
+        }
+        else {
+            displayedHP = targetHP;
+        }
+
+        // Затухание красной вспышки
+        if (hpDamageFlash > 0.0f) {
+            hpDamageFlash -= dt * 3.0f;
+            if (hpDamageFlash < 0.0f) hpDamageFlash = 0.0f;
+        }
+    }
+
+    void TriggerHPDamage() {
+        hpDamageFlash = 1.0f;
+    }
+
     void DrawAnimatedMenu() {
         float titlePulse = (float)(0.9 + 0.1 * sin(GetTime() * 2.0));
         int titleSize = (int)(56 * titlePulse);
@@ -816,6 +845,7 @@ public:
         if (soundIndicatorTimer > 0.0f) soundIndicatorTimer -= dt;
 
         UpdateShake(dt);
+        UpdateHPAnimation(dt);
 
         UpdateParticles();
         UpdateCardAnimation(dt);
@@ -1029,6 +1059,10 @@ private:
     float shakeOffsetX = 0.0f;
     float shakeOffsetY = 0.0f;
     Camera2D camera = { { 0, 0 }, { 0, 0 }, 0.0f, 1.0f };
+
+    float displayedHP = (float)MAX_INTEGRITY;
+    float targetHP = (float)MAX_INTEGRITY;
+    float hpDamageFlash = 0.0f;
 
     void BuyUpgrade(int index) {
         if (index < 0 || index >= (int)upgrades.size()) return;
@@ -1462,12 +1496,14 @@ private:
             player.combo = 0; player.wrong++;
             feedbackTitle = timeout ? "TIME'S UP!" : "WRONG!";
             feedbackLines.push_back(TextFormat("-$%d   -%d HP   combo reset", penalty, (timeout ? 15 : 25) * penaltyMult));
+
+            // ИСПРАВЛЕНО: активируем анимацию HP при уроне
+            TriggerHPDamage();
         }
 
         feedbackLines.push_back("");
         feedbackLines.push_back(cur.explain);
 
-        // НОВОЕ: показываем тип угрозы
         std::string threatType;
         if (cur.type == CH_EMAIL) {
             threatType = cur.malicious ? "[PHISHING EMAIL]" : "[LEGITIMATE EMAIL]";
@@ -1659,15 +1695,19 @@ private:
         int seconds = (int)player.totalTimePlayed % 60;
         DrawText(TextFormat("TIME: %d:%02d", minutes, seconds), 880, 50, 16, currentPalette.dim);
 
+        // Анимированный HP бар
         Rectangle hpBg = { 810.0f, 68.0f, 170.0f, 14.0f };
         DrawRectangleRounded(hpBg, 0.5f, 6, currentPalette.panel2);
-        float hpPct = (float)player.integrity / (float)MAX_INTEGRITY;
+        float hpPct = displayedHP / (float)MAX_INTEGRITY;
         Rectangle hpFill = hpBg; hpFill.width = hpBg.width * hpPct;
         if (hpFill.width > 2.0f) {
             Color hpCol = hpPct > 0.5f ? currentPalette.good : (hpPct > 0.25f ? currentPalette.warn : currentPalette.hp);
+            if (hpDamageFlash > 0.0f) {
+                hpCol = Color{ 255, 50, 50, (unsigned char)(255 * hpDamageFlash) };
+            }
             DrawRectangleRounded(hpFill, 0.5f, 6, hpCol);
         }
-        DrawTextRight(TextFormat("HP %d/%d", player.integrity, MAX_INTEGRITY), SCREEN_W - 20, 70, 14, currentPalette.hp);
+        DrawTextRight(TextFormat("HP %d/%d", (int)displayedHP, MAX_INTEGRITY), SCREEN_W - 20, 70, 14, currentPalette.hp);
         int prev = player.PrevRankThreshold(), next = player.NextRankThreshold();
         float p = (next > prev) ? (float)(player.xp - prev) / (float)(next - prev) : 1.0f;
         p = std::clamp(p, 0.0f, 1.0f);
@@ -1722,7 +1762,6 @@ private:
             Color c = currentPalette.text;
             if (line.rfind("+$", 0) == 0 || line.rfind("COMBO", 0) == 0 || line.rfind("LEVEL", 0) == 0 || line.rfind("NEW RANK", 0) == 0) c = currentPalette.good;
             if (line.rfind("-$", 0) == 0 || line.rfind("-HP", 0) == 0) c = currentPalette.bad;
-            // НОВОЕ: цветовое кодирование типа угрозы
             if (line.find("THREAT TYPE:") != std::string::npos) {
                 if (line.find("PHISHING") != std::string::npos || line.find("VISHING") != std::string::npos || line.find("MALICIOUS") != std::string::npos) {
                     c = currentPalette.bad;
@@ -1774,7 +1813,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.2 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.4 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_F4);
     Game game;
