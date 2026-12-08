@@ -1,8 +1,8 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.5.1
+ *  CYBER DEFENDER v2.6
  *  C++17 + raylib 5.x compatible
- *  FIX: Changed exit key from ESC to F4 to avoid conflicts
- *  FEATURES: 7 themes (incl. NEON), 60 scenarios, achievements, shop,
+ *  NEW: Total playtime counter in HUD and Game Over screen
+ *  FEATURES: 7 themes, 60 scenarios, achievements, shop,
  *            matrix rain, custom cursor, stats chart, procedural sound
  **********************************************************************/
 
@@ -292,6 +292,8 @@ public:
     int emailCorrect = 0, emailTotal = 0;
     int callCorrect = 0, callTotal = 0;
     int linkCorrect = 0, linkTotal = 0;
+
+    float totalTimePlayed = 0.0f;  // НОВОЕ: общее время прохождения
 
     std::string RankName() const {
         std::string name = RANKS[0].name;
@@ -788,6 +790,11 @@ public:
         UpdateCardAnimation(dt);
         UpdateCursor(dt);
         UpdateMatrixRain();
+
+        // НОВОЕ: обновляем счётчик общего времени во время игры
+        if (state == ST_PLAY || state == ST_BLITZ) {
+            player.totalTimePlayed += dt;
+        }
 
         if (state == ST_MENU) {
             CheckKonamiCode();
@@ -1590,7 +1597,13 @@ private:
         DrawText(TextFormat("HINTS: %d", player.hints), 420, 50, 18, player.hints > 0 ? currentPalette.accent : currentPalette.bad);
         DrawText(TextFormat("COMBO: x%d", player.combo), 570, 50, 18, player.combo > 0 ? currentPalette.warn : currentPalette.dim);
         if (player.multiplier > 1) DrawText(TextFormat("SCORE x%d", player.multiplier), 720, 50, 18, currentPalette.good);
-        Rectangle hpBg = { 810.0f, 48.0f, 170.0f, 14.0f };
+
+        // НОВОЕ: счётчик общего времени
+        int minutes = (int)player.totalTimePlayed / 60;
+        int seconds = (int)player.totalTimePlayed % 60;
+        DrawText(TextFormat("TIME: %d:%02d", minutes, seconds), 880, 50, 16, currentPalette.dim);
+
+        Rectangle hpBg = { 810.0f, 68.0f, 170.0f, 14.0f };
         DrawRectangleRounded(hpBg, 0.5f, 6, currentPalette.panel2);
         float hpPct = (float)player.integrity / (float)MAX_INTEGRITY;
         Rectangle hpFill = hpBg; hpFill.width = hpBg.width * hpPct;
@@ -1598,11 +1611,11 @@ private:
             Color hpCol = hpPct > 0.5f ? currentPalette.good : (hpPct > 0.25f ? currentPalette.warn : currentPalette.hp);
             DrawRectangleRounded(hpFill, 0.5f, 6, hpCol);
         }
-        DrawTextRight(TextFormat("HP %d/%d", player.integrity, MAX_INTEGRITY), SCREEN_W - 20, 50, 14, currentPalette.hp);
+        DrawTextRight(TextFormat("HP %d/%d", player.integrity, MAX_INTEGRITY), SCREEN_W - 20, 70, 14, currentPalette.hp);
         int prev = player.PrevRankThreshold(), next = player.NextRankThreshold();
         float p = (next > prev) ? (float)(player.xp - prev) / (float)(next - prev) : 1.0f;
         p = std::clamp(p, 0.0f, 1.0f);
-        Rectangle bar = { 810.0f, 66.0f, 170.0f, 8.0f };
+        Rectangle bar = { 810.0f, 86.0f, 170.0f, 8.0f };
         DrawRectangleRounded(bar, 0.5f, 4, currentPalette.panel2);
         Rectangle fill = bar; fill.width = bar.width * p;
         if (fill.width > 2.0f) DrawRectangleRounded(fill, 0.5f, 4, currentPalette.warn);
@@ -1674,11 +1687,16 @@ private:
         if (player.wrong == 0 && round == MAX_ROUNDS) { DrawText("PERFECT GAME! No mistakes!", (int)p.x + 60, y, 24, currentPalette.accent); y += 36; }
         DrawText(TextFormat("Correct:      %d", player.correct), (int)p.x + 60, y, 22, currentPalette.good); y += 36;
         DrawText(TextFormat("Mistakes:     %d", player.wrong), (int)p.x + 60, y, 22, currentPalette.bad); y += 36;
-        DrawText(TextFormat("Best combo:   x%d", player.bestCombo), (int)p.x + 60, y, 22, currentPalette.text); y += 44;
+        DrawText(TextFormat("Best combo:   x%d", player.bestCombo), (int)p.x + 60, y, 22, currentPalette.text); y += 36;
+
+        // НОВОЕ: показываем общее время прохождения
+        int minutes = (int)player.totalTimePlayed / 60;
+        int seconds = (int)player.totalTimePlayed % 60;
+        DrawText(TextFormat("Total time:   %d:%02d", minutes, seconds), (int)p.x + 60, y, 22, currentPalette.accent); y += 36;
 
         DrawText("Accuracy by type:", (int)p.x + 60, y, 18, currentPalette.warn); y += 25;
-        DrawStatsChart((int)p.x + 60, y, (int)p.width - 120, 120);
-        y += 140;
+        DrawStatsChart((int)p.x + 60, y, (int)p.width - 120, 100);
+        y += 120;
 
         const char* verdict; Color vc;
         if (player.money >= 3500) { verdict = "OUTSTANDING - real security expert!"; vc = currentPalette.good; }
@@ -1692,9 +1710,9 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.5.1 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.6 - raylib");
     SetTargetFPS(60);
-    SetExitKey(KEY_F4);  // ИСПРАВЛЕНО: выход по F4 вместо ESC
+    SetExitKey(KEY_F4);
     Game game;
     while (!WindowShouldClose()) { game.Update(); BeginDrawing(); game.Draw(); EndDrawing(); }
     CloseWindow();
