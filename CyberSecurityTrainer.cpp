@@ -1,10 +1,9 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.4
+ *  CYBER DEFENDER v2.5
  *  C++17 + raylib 5.x compatible
- *  NEW: Statistics chart by threat type (Email/Call/Link)
- *       - Bar chart in Game Over screen
- *       - Shows accuracy percentage for each type
- *       - Color-coded: green >70%, yellow 50-70%, red <50%
+ *  NEW: Added NEON cyberpunk theme (7 themes total)
+ *  FEATURES: 60 scenarios, animated menu, achievements, shop,
+ *            matrix rain, custom cursor, stats chart, procedural sound
  **********************************************************************/
 
 #include "raylib.h"
@@ -78,9 +77,9 @@ struct Achievement {
 };
 
 // ====================================================================
-//  THEME SYSTEM
+//  THEME SYSTEM (7 themes)
 // ====================================================================
-enum Theme { THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALLOWEEN, THEME_GOLD };
+enum Theme { THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALLOWEEN, THEME_GOLD, THEME_NEON };
 
 struct ThemePalette {
     std::string name;
@@ -111,7 +110,11 @@ static const std::vector<ThemePalette> THEMES = {
     { "GOLD",      {  20,  15,   0, 255 }, {  40,  30,   0, 255 }, {  60,  45,   0, 255 },
       { 255, 215,   0, 255 }, { 255, 255, 150, 255 }, { 200,   0,   0, 255 },
       { 255, 180,   0, 255 }, { 255, 245, 200, 255 }, { 180, 160, 100, 255 },
-      { 255, 100,   0, 255 } }
+      { 255, 100,   0, 255 } },
+    { "NEON",      {  10,   5,  25, 255 }, {  20,  10,  40, 255 }, {  35,  15,  60, 255 },
+      { 255,  50, 200, 255 }, {  50, 255, 180, 255 }, { 255,  50, 100, 255 },
+      { 255, 255, 100, 255 }, { 240, 230, 255, 255 }, { 180, 160, 220, 255 },
+      { 255, 100, 150, 255 } }
 };
 
 static ThemePalette currentPalette = THEMES[THEME_DARK];
@@ -249,6 +252,10 @@ static SaveData LoadSave() {
         }
         f.close();
     }
+    // Защита от выхода за пределы массива тем
+    if (data.currentTheme < 0 || data.currentTheme >= (int)THEMES.size()) {
+        data.currentTheme = THEME_DARK;
+    }
     return data;
 }
 
@@ -283,7 +290,6 @@ public:
     bool detectedPhishing = false, detectedCall = false, detectedLink = false, detectedLegit = false;
     int totalCorrectInRun = 0;
 
-    // НОВОЕ: статистика по типам угроз
     int emailCorrect = 0, emailTotal = 0;
     int callCorrect = 0, callTotal = 0;
     int linkCorrect = 0, linkTotal = 0;
@@ -714,7 +720,7 @@ public:
         else {
             items.push_back({ "EXPERT MODE (locked)", "E", false, currentPalette.dim });
         }
-        items.push_back({ TextFormat("THEME: %s", THEMES[saveData.currentTheme].name.c_str()), "T", true, currentPalette.accent });
+        items.push_back({ TextFormat("THEME: %s [%d/%d]", THEMES[saveData.currentTheme].name.c_str(), saveData.currentTheme + 1, (int)THEMES.size()), "T", true, currentPalette.accent });
         items.push_back({ "QUIT", "ESC", true, currentPalette.bad });
 
         int menuCount = (int)items.size();
@@ -1327,7 +1333,6 @@ private:
         float responseTime = BASE_TIME - timeLeft;
         if (responseTime < player.fastestResponse) player.fastestResponse = (int)responseTime;
 
-        // НОВОЕ: обновляем статистику по типам
         if (cur.type == CH_EMAIL) player.emailTotal++;
         else if (cur.type == CH_CALL) player.callTotal++;
         else if (cur.type == CH_LINK) player.linkTotal++;
@@ -1341,7 +1346,6 @@ private:
             }
             player.totalCorrectInRun++;
 
-            // НОВОЕ: увеличиваем счётчик правильных по типу
             if (cur.type == CH_EMAIL) player.emailCorrect++;
             else if (cur.type == CH_CALL) player.callCorrect++;
             else if (cur.type == CH_LINK) player.linkCorrect++;
@@ -1442,26 +1446,21 @@ private:
         else NextRound();
     }
 
-    // НОВОЕ: отрисовка диаграммы статистики
     void DrawStatsChart(int startX, int startY, int width, int height) {
-        // Вычисляем проценты
         float emailPct = player.emailTotal > 0 ? (float)player.emailCorrect / player.emailTotal * 100.0f : 0.0f;
         float callPct = player.callTotal > 0 ? (float)player.callCorrect / player.callTotal * 100.0f : 0.0f;
         float linkPct = player.linkTotal > 0 ? (float)player.linkCorrect / player.linkTotal * 100.0f : 0.0f;
 
-        // Функция для определения цвета по проценту
         auto getColor = [](float pct) -> Color {
-            if (pct >= 70.0f) return Color{ 60, 220, 130, 255 };  // Зелёный
-            else if (pct >= 50.0f) return Color{ 255, 190, 60, 255 };  // Жёлтый
-            else return Color{ 240, 70, 90, 255 };  // Красный
+            if (pct >= 70.0f) return Color{ 60, 220, 130, 255 };
+            else if (pct >= 50.0f) return Color{ 255, 190, 60, 255 };
+            else return Color{ 240, 70, 90, 255 };
             };
 
-        // Рисуем 3 столбца
         int barWidth = width / 4;
         int spacing = (width - barWidth * 3) / 4;
         int maxBarHeight = height - 40;
 
-        // Email
         int emailBarHeight = (int)(maxBarHeight * emailPct / 100.0f);
         Rectangle emailBar = { (float)(startX + spacing), (float)(startY + maxBarHeight - emailBarHeight),
                               (float)barWidth, (float)emailBarHeight };
@@ -1471,7 +1470,6 @@ private:
         DrawText(TextFormat("(%d/%d)", player.emailCorrect, player.emailTotal),
             (int)emailBar.x + barWidth / 2 - 20, startY + maxBarHeight + 22, 12, currentPalette.dim);
 
-        // Call
         int callBarHeight = (int)(maxBarHeight * callPct / 100.0f);
         Rectangle callBar = { (float)(startX + spacing + barWidth + spacing), (float)(startY + maxBarHeight - callBarHeight),
                              (float)barWidth, (float)callBarHeight };
@@ -1481,7 +1479,6 @@ private:
         DrawText(TextFormat("(%d/%d)", player.callCorrect, player.callTotal),
             (int)callBar.x + barWidth / 2 - 15, startY + maxBarHeight + 22, 12, currentPalette.dim);
 
-        // Link
         int linkBarHeight = (int)(maxBarHeight * linkPct / 100.0f);
         Rectangle linkBar = { (float)(startX + spacing + (barWidth + spacing) * 2), (float)(startY + maxBarHeight - linkBarHeight),
                              (float)barWidth, (float)linkBarHeight };
@@ -1680,7 +1677,6 @@ private:
         DrawText(TextFormat("Mistakes:     %d", player.wrong), (int)p.x + 60, y, 22, currentPalette.bad); y += 36;
         DrawText(TextFormat("Best combo:   x%d", player.bestCombo), (int)p.x + 60, y, 22, currentPalette.text); y += 44;
 
-        // НОВОЕ: диаграмма статистики
         DrawText("Accuracy by type:", (int)p.x + 60, y, 18, currentPalette.warn); y += 25;
         DrawStatsChart((int)p.x + 60, y, (int)p.width - 120, 120);
         y += 140;
@@ -1697,7 +1693,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.4 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.5 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_ESCAPE);
     Game game;
