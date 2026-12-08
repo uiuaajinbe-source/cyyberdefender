@@ -1,14 +1,4 @@
-﻿/**********************************************************************
- *  CYBER DEFENDER v2.7.5
- *  C++17 + raylib 5.x compatible
- *  NEW: Score counter in HUD showing correct/total answers
- *  FEATURES: 7 themes, 60 scenarios, achievements, shop,
- *            matrix rain, custom cursor, stats chart, procedural sound,
- *            playtime counter, screen shake, threat type labels,
- *            animated HP bar, score counter
- **********************************************************************/
-
-#include "raylib.h"
+﻿#include "raylib.h"
 #include <string>
 #include <vector>
 #include <random>
@@ -17,9 +7,7 @@
 #include <fstream>
 #include <cmath>
 
- // ====================================================================
- //  CONSTANTS
- // ====================================================================
+ 
 static const int   SCREEN_W = 1000;
 static const int   SCREEN_H = 700;
 static const int   MAX_ROUNDS = 10;
@@ -35,10 +23,8 @@ static const float CARD_ANIM_DURATION = 0.4f;
 static const float CURSOR_LERP = 0.25f;
 static const int   MATRIX_DROPS = 80;
 static const float HP_LERP_SPEED = 0.1f;
+static const int   MAX_FLOATING_TEXTS = 20;
 
-// ====================================================================
-//  PROGRAMMATIC SOUND GENERATION
-// ====================================================================
 static Wave GenerateBeepWave(float frequency, float duration, float volume = 0.3f) {
     int sampleRate = 44100;
     int samples = (int)(sampleRate * duration);
@@ -58,9 +44,7 @@ static Wave GenerateBeepWave(float frequency, float duration, float volume = 0.3
     return wave;
 }
 
-// ====================================================================
-//  PARTICLE SYSTEM
-// ====================================================================
+
 struct Particle {
     float x = 0, y = 0, vx = 0, vy = 0, life = 0, maxLife = 0, size = 0;
     Color color = WHITE;
@@ -79,9 +63,17 @@ struct Achievement {
     bool unlocked = false;
 };
 
-// ====================================================================
-//  THEME SYSTEM (7 themes)
-// ====================================================================
+// НОВОЕ: структура для всплывающего текста
+struct FloatingText {
+    float x = 0, y = 0;
+    std::string text = "";
+    float life = 0, maxLife = 0;
+    Color color = WHITE;
+    int size = 24;
+    float vy = -60.0f;  // скорость движения вверх
+};
+
+
 enum Theme { THEME_DARK = 0, THEME_SUNSET, THEME_OCEAN, THEME_MATRIX, THEME_HALLOWEEN, THEME_GOLD, THEME_NEON };
 
 struct ThemePalette {
@@ -122,9 +114,7 @@ static const std::vector<ThemePalette> THEMES = {
 
 static ThemePalette currentPalette = THEMES[THEME_DARK];
 
-// ====================================================================
-//  DATA STRUCTURES
-// ====================================================================
+
 enum ChallengeType { CH_EMAIL = 0, CH_CALL = 1, CH_LINK = 2 };
 enum GameState { ST_MENU = 0, ST_TUTORIAL, ST_PLAY, ST_FEEDBACK, ST_GAMEOVER, ST_BLITZ, ST_BLITZ_RESULT, ST_SHOP, ST_ACHIEVEMENTS };
 
@@ -157,9 +147,7 @@ struct Upgrade {
     bool owned;
 };
 
-// ====================================================================
-//  DRAW HELPERS
-// ====================================================================
+
 static void DrawTextCentered(const std::string& s, int centerX, int y, int size, Color col) {
     int w = MeasureText(s.c_str(), size);
     DrawText(s.c_str(), centerX - w / 2, y, size, col);
@@ -218,9 +206,7 @@ static bool DrawButton(Rectangle r, const std::string& label, Color accent, bool
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
-// ====================================================================
-//  SAVE SYSTEM
-// ====================================================================
+
 struct SaveData {
     int bestMoney = 0;
     std::string bestRank = "ROOKIE";
@@ -278,9 +264,9 @@ static void ApplyTheme(int themeIndex) {
     if (themeIndex >= 0 && themeIndex < (int)THEMES.size()) currentPalette = THEMES[themeIndex];
 }
 
-// ====================================================================
+
 //  PLAYER
-// ====================================================================
+
 class Player {
 public:
     int money = START_MONEY, integrity = MAX_INTEGRITY, xp = 0, level = 1;
@@ -316,9 +302,9 @@ public:
     void Reset() { *this = Player(); }
 };
 
-// ====================================================================
+
 //  GAME
-// ====================================================================
+
 class Game {
 public:
     Game() {
@@ -511,6 +497,7 @@ public:
         bankrupt = false; isExpertMode = false; tutorialSlide = 0; konamiIndex = 0;
         blitzTimeLeft = BLITZ_TIME; blitzScore = 0;
         particles.clear();
+        floatingTexts.clear();  // НОВОЕ: очистка всплывающих текстов
         cardAnimProgress = 1.0f;
         cardAnimActive = false;
         buttonsAnimProgress = 1.0f;
@@ -569,6 +556,47 @@ public:
             c.a = (unsigned char)(c.a * p.life);
             float s = p.size * p.life;
             DrawRectangle((int)(p.x - s / 2), (int)(p.y - s / 2), (int)s, (int)s, c);
+        }
+    }
+
+    // НОВОЕ: создание всплывающего текста
+    void SpawnFloatingText(float x, float y, const std::string& text, Color color, int size = 28, float duration = 1.5f) {
+        if ((int)floatingTexts.size() >= MAX_FLOATING_TEXTS) {
+            floatingTexts.erase(floatingTexts.begin());
+        }
+        FloatingText ft;
+        ft.x = x;
+        ft.y = y;
+        ft.text = text;
+        ft.life = duration;
+        ft.maxLife = duration;
+        ft.color = color;
+        ft.size = size;
+        ft.vy = -60.0f;  // движение вверх
+        floatingTexts.push_back(ft);
+    }
+
+    // НОВОЕ: обновление всплывающих текстов
+    void UpdateFloatingTexts(float dt) {
+        for (int i = (int)floatingTexts.size() - 1; i >= 0; i--) {
+            FloatingText& ft = floatingTexts[i];
+            ft.y += ft.vy * dt;
+            ft.life -= dt;
+            if (ft.life <= 0.0f) floatingTexts.erase(floatingTexts.begin() + i);
+        }
+    }
+
+    // НОВОЕ: отрисовка всплывающих текстов
+    void RenderFloatingTexts() {
+        for (const FloatingText& ft : floatingTexts) {
+            if (ft.life <= 0.0f) continue;
+            Color c = ft.color;
+            float alphaRatio = ft.life / ft.maxLife;
+            c.a = (unsigned char)(255 * alphaRatio);
+            // Тень для читаемости
+            Color shadow = { 0, 0, 0, (unsigned char)(150 * alphaRatio) };
+            DrawTextCentered(ft.text, (int)ft.x + 2, (int)ft.y + 2, ft.size, shadow);
+            DrawTextCentered(ft.text, (int)ft.x, (int)ft.y, ft.size, c);
         }
     }
 
@@ -841,6 +869,7 @@ public:
 
         UpdateShake(dt);
         UpdateHPAnimation(dt);
+        UpdateFloatingTexts(dt);  // НОВОЕ
 
         UpdateParticles();
         UpdateCardAnimation(dt);
@@ -977,7 +1006,7 @@ public:
         if (state == ST_TUTORIAL) { DrawTutorial(); DrawCustomCursor(); EndMode2D(); return; }
         if (state == ST_SHOP) { DrawShop(); DrawCustomCursor(); EndMode2D(); return; }
         if (state == ST_ACHIEVEMENTS) { DrawAchievements(); DrawCustomCursor(); EndMode2D(); return; }
-        if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); DrawCustomCursor(); EndMode2D(); return; }
+        if (state == ST_BLITZ) { DrawBlitz(); RenderParticles(); RenderFloatingTexts(); DrawCustomCursor(); EndMode2D(); return; }
         if (state == ST_BLITZ_RESULT) { DrawBlitzResult(); DrawCustomCursor(); EndMode2D(); return; }
 
         DrawHUD(); DrawTimerBar(); DrawChallengeCard(); DrawButtons(); DrawBanner(); DrawFooter();
@@ -987,6 +1016,7 @@ public:
         if (state == ST_GAMEOVER) DrawGameOver();
 
         RenderParticles();
+        RenderFloatingTexts();  // НОВОЕ: рисуем всплывающие тексты
         DrawCustomCursor();
         EndMode2D();
 
@@ -1025,6 +1055,7 @@ private:
     std::vector<MatrixDrop> matrixDrops;
     std::vector<Upgrade>   upgrades;
     std::vector<Achievement> achievements;
+    std::vector<FloatingText> floatingTexts;  // НОВОЕ
     std::mt19937           rng;
     Sound soundCorrect, soundWrong, soundNotify, soundClick, soundAchievement;
     bool  soundsLoaded = false;
@@ -1072,6 +1103,8 @@ private:
         bannerTimer = 3.0f;
         PlaySoundSafe(soundAchievement, "achievement");
         SpawnParticles(500.0f, 300.0f, currentPalette.good, 30, 6.0f);
+        // НОВОЕ: всплывающий текст о покупке
+        SpawnFloatingText(500.0f, 300.0f, "-" + std::string("$") + std::to_string(upg.cost), currentPalette.bad, 26, 1.5f);
         CheckAchievements();
     }
 
@@ -1115,6 +1148,7 @@ private:
         hintShown = false;
         lastIndex = -1;
         particles.clear();
+        floatingTexts.clear();
         state = ST_BLITZ;
         NextBlitzEvent();
     }
@@ -1146,12 +1180,16 @@ private:
             blitzScore++;
             player.streak++;
             SpawnParticles(500.0f, 300.0f, currentPalette.good, 20, 4.0f);
+            // НОВОЕ: всплывающий текст в блице
+            SpawnFloatingText(500.0f, 130.0f, "+1", currentPalette.good, 30, 1.0f);
             if (player.streak > 0 && player.streak % 5 == 0) SpawnParticles(500.0f, 300.0f, currentPalette.warn, 40, 6.0f);
         }
         else {
             PlaySoundSafe(soundWrong, "wrong");
             player.streak = 0;
             TriggerShake(10.0f, 0.3f);
+            // НОВОЕ: красный всплывающий текст при ошибке
+            SpawnFloatingText(500.0f, 130.0f, "WRONG!", currentPalette.bad, 30, 1.0f);
         }
         NextBlitzEvent();
     }
@@ -1384,7 +1422,11 @@ private:
         if (ev.effect == "time") { pendingTime += ev.value; if (ev.value < 0) glitchTimer = 0.6f; }
         else if (ev.effect == "multiplier") player.multiplier = ev.value;
         else if (ev.effect == "hint") player.hints += ev.value;
-        else if (ev.effect == "money") player.money += ev.value;
+        else if (ev.effect == "money") {
+            player.money += ev.value;
+            // НОВОЕ: всплывающий текст при событии с деньгами
+            SpawnFloatingText(500.0f, 200.0f, "+$" + std::to_string(ev.value), currentPalette.warn, 28, 1.8f);
+        }
     }
 
     void UseHint() {
@@ -1461,6 +1503,15 @@ private:
                 player.money += 300; player.AddXP(50);
                 feedbackLines.push_back(TextFormat("COMBO x%d!  +$300  +50 XP", player.combo));
             }
+
+            // НОВОЕ: всплывающие тексты при заработке
+            SpawnFloatingText(SCREEN_W / 2.0f, 130.0f, "+$" + std::to_string(moneyGain), currentPalette.good, 30, 1.5f);
+            SpawnFloatingText(SCREEN_W / 2.0f + 150.0f, 160.0f, "+" + std::to_string(xpGain) + " XP", currentPalette.accent, 22, 1.5f);
+
+            // Бонусный текст при комбо
+            if (player.combo > 0 && player.combo % 5 == 0) {
+                SpawnFloatingText(SCREEN_W / 2.0f, 100.0f, "COMBO x" + std::to_string(player.combo) + "!", Color{ 255, 215, 0, 255 }, 32, 2.0f);
+            }
         }
         else {
             TriggerShake(12.0f, 0.35f);
@@ -1485,14 +1536,19 @@ private:
             player.consecutiveCorrect = 0;
             int penalty = timeout ? 250 : ((cur.type == CH_CALL) ? 400 : (cur.type == CH_EMAIL ? 300 : 350));
             penalty *= penaltyMult;
+            int hpLoss = (timeout ? 15 : 25) * penaltyMult;
             player.money = std::max(0, player.money - penalty);
-            player.integrity -= (timeout ? 15 : 25) * penaltyMult;
+            player.integrity -= hpLoss;
             if (player.integrity < 0) player.integrity = 0;
             player.combo = 0; player.wrong++;
             feedbackTitle = timeout ? "TIME'S UP!" : "WRONG!";
-            feedbackLines.push_back(TextFormat("-$%d   -%d HP   combo reset", penalty, (timeout ? 15 : 25) * penaltyMult));
+            feedbackLines.push_back(TextFormat("-$%d   -%d HP   combo reset", penalty, hpLoss));
 
             TriggerHPDamage();
+
+            // НОВОЕ: всплывающие тексты при потере
+            SpawnFloatingText(SCREEN_W / 2.0f, 130.0f, "-$" + std::to_string(penalty), currentPalette.bad, 30, 1.5f);
+            SpawnFloatingText(SCREEN_W / 2.0f + 150.0f, 160.0f, "-" + std::to_string(hpLoss) + " HP", currentPalette.hp, 22, 1.5f);
         }
 
         feedbackLines.push_back("");
@@ -1689,7 +1745,6 @@ private:
         int seconds = (int)player.totalTimePlayed % 60;
         DrawText(TextFormat("TIME: %d:%02d", minutes, seconds), 880, 50, 16, currentPalette.dim);
 
-        // НОВОЕ: счётчик правильных ответов
         DrawTextRight(TextFormat("SCORE: %d/%d", player.correct, round), SCREEN_W - 20, 90, 16, currentPalette.text);
 
         Rectangle hpBg = { 810.0f, 68.0f, 170.0f, 14.0f };
@@ -1809,7 +1864,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.5 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.6 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_F4);
     Game game;
