@@ -1,8 +1,8 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.5
+ *  CYBER DEFENDER v2.5.1
  *  C++17 + raylib 5.x compatible
- *  NEW: Added NEON cyberpunk theme (7 themes total)
- *  FEATURES: 60 scenarios, animated menu, achievements, shop,
+ *  FIX: Changed exit key from ESC to F4 to avoid conflicts
+ *  FEATURES: 7 themes (incl. NEON), 60 scenarios, achievements, shop,
  *            matrix rain, custom cursor, stats chart, procedural sound
  **********************************************************************/
 
@@ -252,7 +252,6 @@ static SaveData LoadSave() {
         }
         f.close();
     }
-    // Защита от выхода за пределы массива тем
     if (data.currentTheme < 0 || data.currentTheme >= (int)THEMES.size()) {
         data.currentTheme = THEME_DARK;
     }
@@ -721,7 +720,7 @@ public:
             items.push_back({ "EXPERT MODE (locked)", "E", false, currentPalette.dim });
         }
         items.push_back({ TextFormat("THEME: %s [%d/%d]", THEMES[saveData.currentTheme].name.c_str(), saveData.currentTheme + 1, (int)THEMES.size()), "T", true, currentPalette.accent });
-        items.push_back({ "QUIT", "ESC", true, currentPalette.bad });
+        items.push_back({ "QUIT", "F4", true, currentPalette.bad });
 
         int menuCount = (int)items.size();
         int startY = statY + 20;
@@ -775,7 +774,7 @@ public:
         float hintPulse = (float)(0.7 + 0.3 * sin(GetTime() * 3.0));
         Color hintColor = currentPalette.dim;
         hintColor.a = (unsigned char)(255 * hintPulse);
-        DrawTextCentered("UP/DOWN to navigate  |  ENTER to select", SCREEN_W / 2, SCREEN_H - 25, 14, hintColor);
+        DrawTextCentered("UP/DOWN to navigate  |  ENTER to select  |  F4 to quit", SCREEN_W / 2, SCREEN_H - 25, 14, hintColor);
     }
 
     void Update() {
@@ -1631,7 +1630,7 @@ private:
     }
 
     void DrawFooter() {
-        std::string footer = "1 - trust   |   2 - block   |   H - hint   |   ENTER - continue   |   ESC - quit";
+        std::string footer = "1 - trust   |   2 - block   |   H - hint   |   ENTER - continue   |   F4 - quit";
         if (isExpertMode) footer += "   [EXPERT MODE]";
         DrawText(footer.c_str(), 40, SCREEN_H - 40, 16, currentPalette.dim);
     }
@@ -1693,9 +1692,9 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.5 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.5.1 - raylib");
     SetTargetFPS(60);
-    SetExitKey(KEY_ESCAPE);
+    SetExitKey(KEY_F4);  // ИСПРАВЛЕНО: выход по F4 вместо ESC
     Game game;
     while (!WindowShouldClose()) { game.Update(); BeginDrawing(); game.Draw(); EndDrawing(); }
     CloseWindow();
