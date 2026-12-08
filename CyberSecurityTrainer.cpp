@@ -1,7 +1,10 @@
 ﻿/**********************************************************************
- *  CYBER DEFENDER v2.7.1
+ *  CYBER DEFENDER v2.7.2
  *  C++17 + raylib 5.x compatible
- *  FIX: Screen shake now works via Camera2D for all game content
+ *  NEW: Shows threat type after each answer in feedback screen
+ *  FEATURES: 7 themes, 60 scenarios, achievements, shop,
+ *            matrix rain, custom cursor, stats chart, procedural sound,
+ *            playtime counter, screen shake, threat type labels
  **********************************************************************/
 
 #include "raylib.h"
@@ -674,12 +677,10 @@ public:
         DrawCircle((int)x, (int)y, 2, WHITE);
     }
 
-    // НОВОЕ: обновление shake через камеру
     void UpdateShake(float dt) {
         if (shakeDuration > 0.0f) {
             shakeDuration -= dt;
-            shakeIntensity *= 0.85f;  // Более плавное затухание
-            // Случайное смещение каждый кадр
+            shakeIntensity *= 0.85f;
             shakeOffsetX = ((float)rand() / RAND_MAX - 0.5f) * 2.0f * shakeIntensity;
             shakeOffsetY = ((float)rand() / RAND_MAX - 0.5f) * 2.0f * shakeIntensity;
         }
@@ -688,7 +689,6 @@ public:
             shakeOffsetX = 0.0f;
             shakeOffsetY = 0.0f;
         }
-        // Обновляем камеру
         camera.offset = { (float)SCREEN_W / 2.0f, (float)SCREEN_H / 2.0f };
         camera.target = { (float)SCREEN_W / 2.0f - shakeOffsetX, (float)SCREEN_H / 2.0f - shakeOffsetY };
         camera.rotation = 0.0f;
@@ -815,7 +815,6 @@ public:
         if (menuAnimTimer > 0.0f) menuAnimTimer -= dt;
         if (soundIndicatorTimer > 0.0f) soundIndicatorTimer -= dt;
 
-        // НОВОЕ: обновляем shake и камеру
         UpdateShake(dt);
 
         UpdateParticles();
@@ -940,7 +939,6 @@ public:
     void Draw() {
         ClearBackground(currentPalette.bg);
 
-        // НОВОЕ: используем камеру для shake эффекта
         BeginMode2D(camera);
         DrawMatrixRain();
 
@@ -1026,7 +1024,6 @@ private:
     float soundIndicatorTimer = 0.0f;
     std::string lastSoundPlayed = "";
 
-    // НОВОЕ: переменные для shake эффекта через камеру
     float shakeIntensity = 0.0f;
     float shakeDuration = 0.0f;
     float shakeOffsetX = 0.0f;
@@ -1125,7 +1122,6 @@ private:
         else {
             PlaySoundSafe(soundWrong, "wrong");
             player.streak = 0;
-            // НОВОЕ: shake при ошибке в блице
             TriggerShake(10.0f, 0.3f);
         }
         NextBlitzEvent();
@@ -1438,7 +1434,6 @@ private:
             }
         }
         else {
-            // НОВОЕ: активируем shake при ошибке
             TriggerShake(12.0f, 0.35f);
 
             if (player.shieldActive) {
@@ -1471,6 +1466,20 @@ private:
 
         feedbackLines.push_back("");
         feedbackLines.push_back(cur.explain);
+
+        // НОВОЕ: показываем тип угрозы
+        std::string threatType;
+        if (cur.type == CH_EMAIL) {
+            threatType = cur.malicious ? "[PHISHING EMAIL]" : "[LEGITIMATE EMAIL]";
+        }
+        else if (cur.type == CH_CALL) {
+            threatType = cur.malicious ? "[VISHING CALL]" : "[LEGITIMATE CALL]";
+        }
+        else {
+            threatType = cur.malicious ? "[MALICIOUS LINK]" : "[SAFE LINK]";
+        }
+        feedbackLines.push_back("THREAT TYPE: " + threatType);
+
         if (player.level > oldLevel) feedbackLines.push_back(TextFormat("LEVEL UP!  You are now level %d", player.level));
         if (player.RankName() != oldRank) feedbackLines.push_back("NEW RANK: " + player.RankName());
         player.multiplier = 1; hintShown = false;
@@ -1713,6 +1722,15 @@ private:
             Color c = currentPalette.text;
             if (line.rfind("+$", 0) == 0 || line.rfind("COMBO", 0) == 0 || line.rfind("LEVEL", 0) == 0 || line.rfind("NEW RANK", 0) == 0) c = currentPalette.good;
             if (line.rfind("-$", 0) == 0 || line.rfind("-HP", 0) == 0) c = currentPalette.bad;
+            // НОВОЕ: цветовое кодирование типа угрозы
+            if (line.find("THREAT TYPE:") != std::string::npos) {
+                if (line.find("PHISHING") != std::string::npos || line.find("VISHING") != std::string::npos || line.find("MALICIOUS") != std::string::npos) {
+                    c = currentPalette.bad;
+                }
+                else {
+                    c = currentPalette.good;
+                }
+            }
             y = DrawWrappedText(line, (int)p.x + 40, y, (int)p.width - 80, 20, c);
         }
         DrawTextCentered(bankrupt ? "PRESS ENTER  -  SYSTEM COMPROMISED" : "PRESS ENTER TO CONTINUE", SCREEN_W / 2, (int)(p.y + p.height) - 40, 18, currentPalette.dim);
@@ -1756,7 +1774,7 @@ private:
 
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.1 - raylib");
+    InitWindow(SCREEN_W, SCREEN_H, "Cyber Defender v2.7.2 - raylib");
     SetTargetFPS(60);
     SetExitKey(KEY_F4);
     Game game;
